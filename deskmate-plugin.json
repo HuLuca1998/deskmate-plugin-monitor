@@ -2,7 +2,7 @@
   "id": "monitor",
   "name": "资源监控",
   "description": "对标 iStat Menus 的本机资源监控：CPU 能效/性能核、内存压力与细分、GPU、磁盘读写、网络速率、电池功耗及五大资源占用 Top 榜，提供菜单仪表盘、多尺寸首页/灵动岛组件与双尺寸桌面浮窗。",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "engines": {
     "deskmate": "^1.4"
   },

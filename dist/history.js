@@ -120,14 +120,14 @@ export function buildWidgetViews(s, history, settings) {
             },
             ...s.cpu.eCoreCount > 0 ? [
                 {
-                    label: "能效核",
+                    label: "能效",
                     value: `${Math.round(s.cpu.eCorePct)}%`,
                     sub: `${s.cpu.eCoreCount} 核`,
                     ratio: s.cpu.eCorePct / 100,
                     tone: "warn"
                 },
                 {
-                    label: "性能核",
+                    label: "性能",
                     value: `${Math.round(s.cpu.pCorePct)}%`,
                     sub: `${s.cpu.pCoreCount} 核`,
                     ratio: s.cpu.pCorePct / 100,

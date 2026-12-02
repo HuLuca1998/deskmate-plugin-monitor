@@ -7,16 +7,17 @@ body {
 .hud {
   width: 100%;
   height: 100%;
-  padding: 12px 14px 10px;
+  padding: 10px 12px 9px;
   border-radius: 18px;
-  background: color-mix(in srgb, var(--card) 86%, transparent);
+  background: color-mix(in srgb, var(--card) 88%, transparent);
   backdrop-filter: blur(24px) saturate(150%);
   -webkit-backdrop-filter: blur(24px) saturate(150%);
   border: 1px solid color-mix(in srgb, var(--foreground) 12%, transparent);
+  box-shadow: var(--m-card-shadow);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
 }
 
 .hud-rings {
@@ -30,19 +31,27 @@ body {
 .hud-strip {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--m-border);
-  font-size: 11px;
+  gap: 4px 6px;
+  font-size: 10.5px;
 }
 
 .hud-io {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 6px;
+  padding: 2.5px 8px;
+  border-radius: 7px;
+  background: var(--m-surface-soft);
   color: var(--muted-foreground);
   min-width: 0;
+}
+
+.hud-io-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
 }
 
 .hud-io b {
@@ -55,6 +64,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  padding: 0 2px;
   font-size: 10px;
   color: var(--muted-foreground);
 }

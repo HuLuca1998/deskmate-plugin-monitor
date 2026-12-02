@@ -1,6 +1,6 @@
 {
   "name": "deskmate-plugin-monitor",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "System resource monitor plugin for Deskmate (inspired by iStat Menus)",
   "type": "module",
   "license": "MIT",
