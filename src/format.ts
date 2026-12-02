@@ -4,15 +4,27 @@ export function readMonitorSettings(
   raw: Record<string, unknown> | undefined,
 ): MonitorSettings {
   const r = raw ?? {};
-  const interval = Number(r.refreshInterval);
-  const refreshIntervalMs =
-    interval === 1500 || interval === 2000 || interval === 5000 ? interval : 2000;
+  const intervalMap: Record<string, number> = {
+    fast: 1500,
+    balanced: 2000,
+    eco: 5000,
+    "1500": 1500,
+    "2000": 2000,
+    "5000": 5000,
+  };
+  const refreshIntervalMs = intervalMap[String(r.refreshInterval)] ?? 2000;
   const tempUnit = r.tempUnit === "fahrenheit" ? "fahrenheit" : "celsius";
   const netUnit = r.netUnit === "bits" ? "bits" : "bytes";
   const memoryPrimary = r.memoryPrimary === "used" ? "used" : "pressure";
-  const win = Number(r.historyWindow);
-  const historyWindowSec =
-    win === 60 || win === 180 || win === 600 ? win : 180;
+  const winMap: Record<string, number> = {
+    m1: 60,
+    m3: 180,
+    m10: 600,
+    "60": 60,
+    "180": 180,
+    "600": 600,
+  };
+  const historyWindowSec = winMap[String(r.historyWindow)] ?? 180;
   const rawTop = Number(r.topLimit);
   const topLimit =
     Number.isInteger(rawTop) && rawTop >= 3 && rawTop <= 8 ? rawTop : 6;

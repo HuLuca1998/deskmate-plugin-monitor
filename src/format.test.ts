@@ -22,11 +22,11 @@ test("readMonitorSettings：合法保留，非法退回默认", () => {
   });
   assert.deepEqual(
     readMonitorSettings({
-      refreshInterval: "5000",
+      refreshInterval: "eco",
       tempUnit: "fahrenheit",
       netUnit: "bits",
       memoryPrimary: "used",
-      historyWindow: "600",
+      historyWindow: "m10",
       topLimit: 8,
     }),
     {

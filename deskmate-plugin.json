@@ -91,11 +91,11 @@
           "key": "refreshInterval",
           "type": "choice",
           "label": "组件刷新频率",
-          "default": "2000",
+          "default": "balanced",
           "options": [
-            { "value": "1500", "label": "实时（1.5 秒）" },
-            { "value": "2000", "label": "均衡（2 秒）" },
-            { "value": "5000", "label": "省电（5 秒）" }
+            { "value": "fast", "label": "实时（1.5 秒）" },
+            { "value": "balanced", "label": "均衡（2 秒）" },
+            { "value": "eco", "label": "省电（5 秒）" }
           ]
         },
         {
@@ -132,11 +132,11 @@
           "key": "historyWindow",
           "type": "choice",
           "label": "图表历史时长",
-          "default": "180",
+          "default": "m3",
           "options": [
-            { "value": "60", "label": "最近 1 分钟" },
-            { "value": "180", "label": "最近 3 分钟" },
-            { "value": "600", "label": "最近 10 分钟" }
+            { "value": "m1", "label": "最近 1 分钟" },
+            { "value": "m3", "label": "最近 3 分钟" },
+            { "value": "m10", "label": "最近 10 分钟" }
           ]
         },
         {

@@ -133,13 +133,20 @@ export const TOP_TABS: readonly { id: TopTab; label: string }[] = [
 
 export function parseSettings(raw: Record<string, unknown> | undefined): UiSettings {
   const r = raw ?? {};
-  const win = Number(r.historyWindow);
+  const winMap: Record<string, number> = {
+    m1: 60,
+    m3: 180,
+    m10: 600,
+    "60": 60,
+    "180": 180,
+    "600": 600,
+  };
   const top = Number(r.topLimit);
   return {
     tempUnit: r.tempUnit === "fahrenheit" ? "fahrenheit" : "celsius",
     netUnit: r.netUnit === "bits" ? "bits" : "bytes",
     memoryPrimary: r.memoryPrimary === "used" ? "used" : "pressure",
-    historyWindowSec: win === 60 || win === 180 || win === 600 ? win : 180,
+    historyWindowSec: winMap[String(r.historyWindow)] ?? 180,
     topLimit: Number.isInteger(top) && top >= 3 && top <= 8 ? top : 6,
   };
 }
