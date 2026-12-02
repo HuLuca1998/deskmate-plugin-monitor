@@ -1,0 +1,8 @@
+{
+  "refreshInterval": "2000",
+  "tempUnit": "celsius",
+  "netUnit": "bytes",
+  "memoryPrimary": "pressure",
+  "historyWindow": "180",
+  "topLimit": 6
+}

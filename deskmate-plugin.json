@@ -1,0 +1,154 @@
+{
+  "id": "monitor",
+  "name": "资源监控",
+  "description": "对标 iStat Menus 的本机资源监控：CPU 能效/性能核、内存压力与细分、GPU、磁盘读写、网络速率、电池功耗及五大资源占用 Top 榜，提供菜单仪表盘、多尺寸首页/灵动岛组件与双尺寸桌面浮窗。",
+  "version": "0.1.0",
+  "engines": {
+    "deskmate": "^1.4"
+  },
+  "main": "dist/main.js",
+  "ui": "dist/ui",
+  "permissions": {
+    "hosts": [],
+    "media": false,
+    "pet": false,
+    "systemMonitor": true
+  },
+  "contributes": {
+    "menu": [
+      {
+        "id": "main",
+        "title": "资源监控",
+        "icon": "activity",
+        "page": "index.html"
+      }
+    ],
+    "widgets": [
+      {
+        "id": "overview",
+        "title": "系统总览",
+        "description": "实时展示 CPU、GPU、内存压力与网速四合一系统状态；高负载、编译、跑容器时适合放在首页前排，也支持 4×1 放灵动岛常驻顶行。",
+        "sizes": [
+          [4, 1],
+          [2, 1],
+          [6, 1],
+          [2, 2],
+          [4, 2],
+          [6, 3]
+        ]
+      },
+      {
+        "id": "cpu",
+        "title": "处理器",
+        "description": "实时展示 CPU 总占用、能效核/性能核占比、实时主频/温度与迷你趋势柱图。",
+        "sizes": [
+          [2, 1],
+          [1, 1],
+          [2, 2],
+          [4, 2]
+        ]
+      },
+      {
+        "id": "memory",
+        "title": "内存与压力",
+        "description": "实时展示 macOS 内存压力百分比、已用内存与 App/联动/已压缩内存状态。",
+        "sizes": [
+          [2, 1],
+          [1, 1],
+          [2, 2],
+          [4, 2]
+        ]
+      },
+      {
+        "id": "io",
+        "title": "网络与磁盘",
+        "description": "实时展示网络下载/上传速率与磁盘读/写速率，适合传输大文件或编译构建时查看。",
+        "sizes": [
+          [2, 1],
+          [4, 1],
+          [2, 2],
+          [4, 2]
+        ]
+      }
+    ],
+    "desktop": [
+      {
+        "id": "hud",
+        "title": "资源浮窗",
+        "page": "card.html",
+        "width": 360,
+        "height": 156,
+        "expanded": {
+          "width": 700,
+          "height": 440,
+          "page": "panel.html"
+        }
+      }
+    ],
+    "settings": {
+      "fields": [
+        {
+          "key": "refreshInterval",
+          "type": "select",
+          "label": "组件刷新频率",
+          "default": "2000",
+          "options": [
+            { "value": "1500", "label": "实时（1.5 秒）" },
+            { "value": "2000", "label": "均衡（2 秒）" },
+            { "value": "5000", "label": "省电（5 秒）" }
+          ]
+        },
+        {
+          "key": "tempUnit",
+          "type": "select",
+          "label": "温度单位",
+          "default": "celsius",
+          "options": [
+            { "value": "celsius", "label": "摄氏度 (°C)" },
+            { "value": "fahrenheit", "label": "华氏度 (°F)" }
+          ]
+        },
+        {
+          "key": "netUnit",
+          "type": "select",
+          "label": "网速单位",
+          "default": "bytes",
+          "options": [
+            { "value": "bytes", "label": "字节速率 (KB/s, MB/s)" },
+            { "value": "bits", "label": "比特速率 (Kbps, Mbps)" }
+          ]
+        },
+        {
+          "key": "memoryPrimary",
+          "type": "select",
+          "label": "内存主读数",
+          "default": "pressure",
+          "options": [
+            { "value": "pressure", "label": "内存压力 (%)" },
+            { "value": "used", "label": "已用内存 (%)" }
+          ]
+        },
+        {
+          "key": "historyWindow",
+          "type": "select",
+          "label": "图表历史时长",
+          "default": "180",
+          "options": [
+            { "value": "60", "label": "最近 1 分钟" },
+            { "value": "180", "label": "最近 3 分钟" },
+            { "value": "600", "label": "最近 10 分钟" }
+          ]
+        },
+        {
+          "key": "topLimit",
+          "type": "number",
+          "label": "Top 榜展示条数",
+          "default": 6,
+          "min": 3,
+          "max": 8,
+          "step": 1
+        }
+      ]
+    }
+  }
+}

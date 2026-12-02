@@ -1,0 +1,101 @@
+html,
+body {
+  background: transparent;
+  overflow: hidden;
+}
+
+.dual {
+  width: 100%;
+  height: 100%;
+  padding: 12px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--card) 88%, transparent);
+  backdrop-filter: blur(26px) saturate(150%);
+  -webkit-backdrop-filter: blur(26px) saturate(150%);
+  border: 1px solid color-mix(in srgb, var(--foreground) 12%, transparent);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.col {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+  min-height: 0;
+  padding: 2px;
+}
+
+.col + .col {
+  border-left: 1px solid var(--m-border);
+  padding-left: 12px;
+}
+
+.sec {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sec-grow {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.stacked-chart {
+  height: 50px;
+}
+
+.bidir-chart {
+  height: 46px;
+}
+
+.cores-grid {
+  gap: 4px;
+}
+
+.mem-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  gap: 8px;
+}
+
+.gpu-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  justify-items: center;
+}
+
+.io-pair {
+  display: flex;
+  justify-content: space-around;
+  font-size: 12px;
+}
+
+.io-pair b {
+  font-size: 13px;
+}
+
+.top-row {
+  padding: 3.5px 6px;
+  font-size: 11px;
+}
+
+.top-tab {
+  padding: 2.5px 6px;
+  font-size: 10px;
+}
+
+.foot-meta {
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px solid var(--m-border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+}
