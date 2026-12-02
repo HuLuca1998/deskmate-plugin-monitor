@@ -89,7 +89,7 @@
       "fields": [
         {
           "key": "refreshInterval",
-          "type": "select",
+          "type": "choice",
           "label": "组件刷新频率",
           "default": "2000",
           "options": [
@@ -100,7 +100,7 @@
         },
         {
           "key": "tempUnit",
-          "type": "select",
+          "type": "choice",
           "label": "温度单位",
           "default": "celsius",
           "options": [
@@ -110,7 +110,7 @@
         },
         {
           "key": "netUnit",
-          "type": "select",
+          "type": "choice",
           "label": "网速单位",
           "default": "bytes",
           "options": [
@@ -120,7 +120,7 @@
         },
         {
           "key": "memoryPrimary",
-          "type": "select",
+          "type": "choice",
           "label": "内存主读数",
           "default": "pressure",
           "options": [
@@ -130,7 +130,7 @@
         },
         {
           "key": "historyWindow",
-          "type": "select",
+          "type": "choice",
           "label": "图表历史时长",
           "default": "180",
           "options": [
