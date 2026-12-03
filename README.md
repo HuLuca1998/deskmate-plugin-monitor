@@ -7,8 +7,15 @@ Deskmate 的系统资源监控插件（对标 iStat Menus），无需 `sudo` 权
 - **双尺寸桌面浮窗**：紧凑圆环浮窗（`360×156`）与双栏完整监控面板（`700×440`）一键切换。
 - **配置与缓存隔离**：根目录 `setting.json` 安装时自动落盘至 `~/.deskmate/plugins/state/monitor/setting.json`；历史趋势序列缓存在隔离目录 `~/.deskmate/cache/plugins/monitor/`（经 `ctx.cache`），支持在设置中一键清空。
 
+- **给 agent 的工具（MCP）**：经 Deskmate 的 MCP 集中管理器交给 agent（需要 Deskmate 插件接口 1.5）。三个都是只看：
+  - `system_overview` 系统总览：CPU、内存压力、GPU、磁盘与网络速率、电池；
+  - `top_processes` 资源占用 Top 榜：按 cpu / memory / network / disk / power 排；
+  - `recent_trend` 最近走势：最近 1～10 分钟 CPU、内存压力、GPU 的平均与峰值。
+  主人在 Deskmate 的 MCP 页面里开关、决定调用前要不要问。
+
 ## 权限说明
 
+- `tools: true`：给 agent 提供上面三个只看的工具。
 - `systemMonitor: true`：仅只读获取宿主采集的系统资源与进程占用快照；不申请网络地址权限、不申请媒体权限、不做宠物联动。
 
 ## 开发与构建
