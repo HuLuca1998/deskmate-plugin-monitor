@@ -149,8 +149,8 @@ body {
   background-image:
     linear-gradient(to bottom, var(--m-grid) 1px, transparent 1px),
     linear-gradient(to bottom, var(--m-grid) 1px, transparent 1px);
-  background-size: 100% 50%, 100% 25%;
-  background-position: 0 50%, 0 25%;
+  background-size: 100% 1px, 100% 1px;
+  background-position: 0 33%, 0 66%;
   background-repeat: no-repeat;
 }
 
