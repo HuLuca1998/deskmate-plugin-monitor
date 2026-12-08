@@ -17,6 +17,9 @@ import type { HistoryPoint, SystemSnapshot } from "./types.ts";
  */
 
 interface HostContext {
+  broadcast?(topic: string, data: unknown): Promise<void>;
+  onMessage?(topic: string, fn: (data: unknown) => void): () => void;
+  onDispose?(fn: () => void | Promise<void>): () => void;
   settings: {
     get(): Record<string, unknown>;
     onChange(fn: (values: Record<string, unknown>) => void): () => void;
@@ -55,6 +58,20 @@ export async function activate(ctx: HostContext): Promise<void> {
   let history: HistoryPoint[] = restoreHistory(
     await ctx.cache.read("history").catch(() => null),
   );
+  let historySeq = 0;
+  if (ctx.broadcast && ctx.onMessage) {
+    ctx.onMessage("history.request", () => {
+      const seq = ++historySeq;
+      const total = Math.max(1, Math.ceil(history.length / 100));
+      for (let index = 0; index < total; index++) {
+        const points = history.slice(index * 100, (index + 1) * 100);
+        void ctx.broadcast!("history", { seq, index, total, points }).catch(() => {});
+      }
+    });
+  }
+  ctx.onDispose?.(async () => {
+    await ctx.cache.write("history", history);
+  });
   let lastWidgetPush = 0;
   let lastCacheFlush = Date.now();
   let lastSnapshot: SystemSnapshot | undefined;

@@ -1,9 +1,10 @@
 import { connect } from "/__deskmate/sdk.js";
+import { watchPage } from "./live.js";
 import { esc, fmtRate, fmtTemp, fmtUptime, parseSettings, pressureColor, renderRing } from "./shared.js";
 const root = document.getElementById("app");
 let snapshot;
 let settings = parseSettings(undefined);
-let dirty = false;
+let visible = document.visibilityState !== "hidden";
 let rafId = 0;
 let mounted = false;
 const slots = new Map();
@@ -35,11 +36,9 @@ function setText(k, text) {
 }
 function paint() {
     rafId = 0;
-    if (document.visibilityState === "hidden") {
-        dirty = true;
+    if (!visible) {
         return;
     }
-    dirty = false;
     if (!snapshot) {
         if (!mounted) root.innerHTML = `<div class="empty-hint">正在采集…</div>`;
         return;
@@ -95,15 +94,11 @@ function paint() {
     setText("up", `开机 ${fmtUptime(s.uptimeSeconds)}`);
 }
 function scheduleRender() {
-    if (document.visibilityState === "hidden") {
-        dirty = true;
+    if (!visible) {
         return;
     }
     if (!rafId) rafId = requestAnimationFrame(paint);
 }
-document.addEventListener("visibilitychange", ()=>{
-    if (document.visibilityState === "visible" && dirty) scheduleRender();
-});
 async function boot() {
     const ctx = await connect();
     settings = parseSettings(ctx.settings.get());
@@ -111,15 +106,19 @@ async function boot() {
         settings = parseSettings(v);
         scheduleRender();
     });
-    ctx.system.onSnapshot((raw)=>{
-        snapshot = raw;
+    const stop = watchPage(ctx, (next)=>{
+        snapshot = next;
         scheduleRender();
+    }, (next)=>{
+        visible = next;
+        if (!next && rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+        }
+        if (next) scheduleRender();
     });
-    try {
-        snapshot = await ctx.system.snapshot();
-        scheduleRender();
-    } catch  {
-        scheduleRender();
-    }
+    window.addEventListener("pagehide", stop, {
+        once: true
+    });
 }
 void boot();

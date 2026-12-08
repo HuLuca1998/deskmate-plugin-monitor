@@ -1,4 +1,6 @@
 import { connect } from "/__deskmate/sdk.js";
+import type { PageContext } from "./context.ts";
+import { watchPage } from "./live.ts";
 import {
   esc,
   fmtBytes,
@@ -29,7 +31,7 @@ let history: HistoryPoint[] = [];
 let settings: UiSettings = parseSettings(undefined);
 let activeTopTab: TopTab = "cpu";
 let windowSec = 180;
-let dirty = false;
+let visible = document.visibilityState !== "hidden";
 let rafId = 0;
 let mounted = false;
 let openHudFn: (() => void) | undefined;
@@ -160,11 +162,9 @@ function renderTopOnly(): void {
 
 function paint(): void {
   rafId = 0;
-  if (document.visibilityState === "hidden") {
-    dirty = true;
+  if (!visible) {
     return;
   }
-  dirty = false;
   if (!snapshot) {
     if (!mounted) {
       root.innerHTML = `<div class="card"><div class="empty-hint">正在采集本机系统资源…</div></div>`;
@@ -435,8 +435,7 @@ function paint(): void {
 }
 
 function scheduleRender(): void {
-  if (document.visibilityState === "hidden") {
-    dirty = true;
+  if (!visible) {
     return;
   }
   if (!rafId) rafId = requestAnimationFrame(paint);
@@ -464,20 +463,11 @@ root.addEventListener("click", (e) => {
   }
 });
 
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && dirty) scheduleRender();
-});
-
 async function boot(): Promise<void> {
-  const ctx = await connect();
+  const ctx: PageContext = await connect();
   settings = parseSettings(ctx.settings.get());
   windowSec = settings.historyWindowSec;
   openHudFn = () => void ctx.desktop.open("hud");
-
-  const cached = await ctx.cache.read("history").catch(() => null);
-  if (Array.isArray(cached)) {
-    history = cached.filter((p): p is HistoryPoint => typeof p === "object" && p !== null);
-  }
 
   ctx.settings.onChange((v) => {
     settings = parseSettings(v);
@@ -489,20 +479,23 @@ async function boot(): Promise<void> {
     scheduleRender();
   });
 
-  ctx.system.onSnapshot((raw) => {
-    snapshot = raw as unknown as Snapshot;
+  const stop = watchPage(ctx, (next) => {
+    snapshot = next;
     history.push(pointFromSnapshot(snapshot));
     if (history.length > 400) history = history.slice(-400);
     scheduleRender();
+  }, (next) => {
+    visible = next;
+    if (!next && rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    if (next) scheduleRender();
+  }, (next) => {
+    history = next;
+    scheduleRender();
   });
-
-  try {
-    snapshot = (await ctx.system.snapshot()) as unknown as Snapshot;
-    history.push(pointFromSnapshot(snapshot));
-    scheduleRender();
-  } catch {
-    scheduleRender();
-  }
+  window.addEventListener("pagehide", stop, { once: true });
 }
 
 void boot();

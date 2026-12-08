@@ -1,4 +1,5 @@
 import { connect } from "/__deskmate/sdk.js";
+import { watchPage } from "./live.js";
 import { esc, fmtBytes, fmtRate, fmtTemp, fmtUptime, parseSettings, pointFromSnapshot, pressureColor, renderBidirChart, renderCpuChart, renderMemoryRing, renderRing, renderTopList, TOP_TABS } from "./shared.js";
 const root = document.getElementById("app");
 const ICON_PIN_HUD = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>`;
@@ -7,7 +8,7 @@ let history = [];
 let settings = parseSettings(undefined);
 let activeTopTab = "cpu";
 let windowSec = 180;
-let dirty = false;
+let visible = document.visibilityState !== "hidden";
 let rafId = 0;
 let mounted = false;
 let openHudFn;
@@ -126,11 +127,9 @@ function renderTopOnly() {
 }
 function paint() {
     rafId = 0;
-    if (document.visibilityState === "hidden") {
-        dirty = true;
+    if (!visible) {
         return;
     }
-    dirty = false;
     if (!snapshot) {
         if (!mounted) {
             root.innerHTML = `<div class="card"><div class="empty-hint">正在采集本机系统资源…</div></div>`;
@@ -331,8 +330,7 @@ function paint() {
     setHtml("top-list", renderTopList(activeTopTab, s, settings));
 }
 function scheduleRender() {
-    if (document.visibilityState === "hidden") {
-        dirty = true;
+    if (!visible) {
         return;
     }
     if (!rafId) rafId = requestAnimationFrame(paint);
@@ -356,18 +354,11 @@ root.addEventListener("click", (e)=>{
         scheduleRender();
     }
 });
-document.addEventListener("visibilitychange", ()=>{
-    if (document.visibilityState === "visible" && dirty) scheduleRender();
-});
 async function boot() {
     const ctx = await connect();
     settings = parseSettings(ctx.settings.get());
     windowSec = settings.historyWindowSec;
     openHudFn = ()=>void ctx.desktop.open("hud");
-    const cached = await ctx.cache.read("history").catch(()=>null);
-    if (Array.isArray(cached)) {
-        history = cached.filter((p)=>typeof p === "object" && p !== null);
-    }
     ctx.settings.onChange((v)=>{
         settings = parseSettings(v);
         scheduleRender();
@@ -376,18 +367,24 @@ async function boot() {
         history = [];
         scheduleRender();
     });
-    ctx.system.onSnapshot((raw)=>{
-        snapshot = raw;
+    const stop = watchPage(ctx, (next)=>{
+        snapshot = next;
         history.push(pointFromSnapshot(snapshot));
         if (history.length > 400) history = history.slice(-400);
         scheduleRender();
+    }, (next)=>{
+        visible = next;
+        if (!next && rafId) {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+        }
+        if (next) scheduleRender();
+    }, (next)=>{
+        history = next;
+        scheduleRender();
     });
-    try {
-        snapshot = await ctx.system.snapshot();
-        history.push(pointFromSnapshot(snapshot));
-        scheduleRender();
-    } catch  {
-        scheduleRender();
-    }
+    window.addEventListener("pagehide", stop, {
+        once: true
+    });
 }
 void boot();

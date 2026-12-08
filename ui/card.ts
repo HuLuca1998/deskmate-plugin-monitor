@@ -1,4 +1,6 @@
 import { connect } from "/__deskmate/sdk.js";
+import type { PageContext } from "./context.ts";
+import { watchPage } from "./live.ts";
 import {
   esc,
   fmtRate,
@@ -14,7 +16,7 @@ import {
 const root = document.getElementById("app") as HTMLElement;
 let snapshot: Snapshot | undefined;
 let settings: UiSettings = parseSettings(undefined);
-let dirty = false;
+let visible = document.visibilityState !== "hidden";
 let rafId = 0;
 let mounted = false;
 
@@ -50,11 +52,9 @@ function setText(k: string, text: string): void {
 
 function paint(): void {
   rafId = 0;
-  if (document.visibilityState === "hidden") {
-    dirty = true;
+  if (!visible) {
     return;
   }
-  dirty = false;
   if (!snapshot) {
     if (!mounted) root.innerHTML = `<div class="empty-hint">正在采集…</div>`;
     return;
@@ -115,34 +115,31 @@ function paint(): void {
 }
 
 function scheduleRender(): void {
-  if (document.visibilityState === "hidden") {
-    dirty = true;
+  if (!visible) {
     return;
   }
   if (!rafId) rafId = requestAnimationFrame(paint);
 }
 
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && dirty) scheduleRender();
-});
-
 async function boot(): Promise<void> {
-  const ctx = await connect();
+  const ctx: PageContext = await connect();
   settings = parseSettings(ctx.settings.get());
   ctx.settings.onChange((v) => {
     settings = parseSettings(v);
     scheduleRender();
   });
-  ctx.system.onSnapshot((raw) => {
-    snapshot = raw as unknown as Snapshot;
+  const stop = watchPage(ctx, (next) => {
+    snapshot = next;
     scheduleRender();
+  }, (next) => {
+    visible = next;
+    if (!next && rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    if (next) scheduleRender();
   });
-  try {
-    snapshot = (await ctx.system.snapshot()) as unknown as Snapshot;
-    scheduleRender();
-  } catch {
-    scheduleRender();
-  }
+  window.addEventListener("pagehide", stop, { once: true });
 }
 
 void boot();

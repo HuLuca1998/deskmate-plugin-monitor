@@ -76,3 +76,77 @@ test("buildWidgetViews：四款组件均产出合法 metrics 视图并遵守设�
   assert.equal(views.memory.items.length, 2);
   assert.equal(views.io.items.length, 2);
 });
+
+for (const modern of [true, false]) {
+  test(`后台共享与收尾：${modern ? "1.6" : "旧宿主"}`, async () => {
+    const { activate } = await import("./main.ts");
+    let request: (() => void) | undefined;
+    let dispose: (() => void | Promise<void>) | undefined;
+    let receive: ((s: SystemSnapshot) => void) | undefined;
+    let clear: (() => void) | undefined;
+    const broadcasts: unknown[] = [];
+    const writes: unknown[] = [];
+    let widgetUpdates = 0;
+    let rejectFirstChunk = false;
+    const initial = { ...snap, timestampMs: Date.now() };
+    const ctx = {
+      settings: { get: () => ({}), onChange: () => () => {} },
+      cache: {
+        read: async () => [toHistoryPoint(initial)],
+        write: async (key: string, value: unknown) => { writes.push([key, value]); },
+        onCleared: (fn: () => void) => { clear = fn; return () => {}; },
+      },
+      widgets: { update: async () => { widgetUpdates++; } },
+      system: {
+        snapshot: async () => initial,
+        onSnapshot: (fn: (s: SystemSnapshot) => void) => { receive = fn; return () => {}; },
+      },
+      ...(modern ? {
+        onMessage: (topic: string, fn: () => void) => {
+          assert.equal(topic, "history.request"); request = fn; return () => {};
+        },
+        broadcast: async (topic: string, value: unknown) => {
+          assert.equal(topic, "history"); broadcasts.push(value);
+          if (rejectFirstChunk && (value as { index: number }).index === 0) throw new Error("tooLarge");
+        },
+        onDispose: (fn: () => void | Promise<void>) => { dispose = fn; return () => {}; },
+      } : {}),
+    };
+    await activate(ctx);
+    assert.ok(receive, "后台保持订阅");
+    assert.equal(widgetUpdates, 4, "初始快照继续更新四款组件");
+    if (modern) {
+      receive!({ ...initial, timestampMs: initial.timestampMs + 1500 });
+      request!();
+      const expected = [toHistoryPoint(initial), toHistoryPoint(initial),
+        toHistoryPoint({ ...initial, timestampMs: initial.timestampMs + 1500 })];
+      assert.deepEqual(broadcasts, [{ seq: 1, index: 0, total: 1, points: expected }]);
+      await dispose!();
+      assert.deepEqual(writes, [["history", expected]]);
+      for (let i = 0; i < 450; i++) {
+        receive!({ ...initial, timestampMs: initial.timestampMs + 3000 + i });
+      }
+      rejectFirstChunk = true;
+      request!();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const segments = broadcasts.slice(1) as Array<{ seq: number; index: number; total: number; points: unknown[] }>;
+      assert.equal(segments.length, 4, "一个失败的段不能阻止其余段发送");
+      for (const [index, segment] of segments.entries()) {
+        assert.equal(segment.seq, 2);
+        assert.equal(segment.index, index);
+        assert.equal(segment.total, 4);
+        assert.equal(segment.points.length, 100);
+        assert.ok(Buffer.byteLength(JSON.stringify(segment)) < 64 * 1024);
+      }
+      assert.deepEqual(segments.flatMap((s) => s.points), Array.from({ length: 400 }, (_, i) =>
+        toHistoryPoint({ ...initial, timestampMs: initial.timestampMs + 3050 + i })));
+      clear!();
+      request!();
+      assert.deepEqual(broadcasts.at(-1), { seq: 3, index: 0, total: 1, points: [] });
+    } else {
+      assert.equal(request, undefined);
+      assert.equal(dispose, undefined);
+      assert.deepEqual(writes, []);
+    }
+  });
+}
