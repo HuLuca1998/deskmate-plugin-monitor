@@ -1,10 +1,10 @@
+import { readSystemSnapshot } from "../system/snapshot.js";
 import { createHistoryAssembler } from "./history.js";
-export function watchPage(ctx, receive, visibility, receiveHistory, doc = document) {
+export function watchPage(ctx, receive, visibility, receiveHistory) {
     let visible;
     let generation = 0;
     let stopped = false;
     let unsubscribe;
-    const shared = !!(ctx.broadcast && ctx.onMessage && receiveHistory);
     let historyTimer;
     let historyEpoch = 0;
     const assemble = createHistoryAssembler();
@@ -14,7 +14,7 @@ export function watchPage(ctx, receive, visibility, receiveHistory, doc = docume
             receiveHistory(raw.filter((p)=>typeof p === "object" && p !== null));
         }
     };
-    const offHistory = shared ? ctx.onMessage("history", (raw)=>{
+    const offHistory = receiveHistory ? ctx.onMessage("history", (raw)=>{
         if (stopped) return;
         const history = assemble(raw);
         if (history === undefined) return;
@@ -23,7 +23,7 @@ export function watchPage(ctx, receive, visibility, receiveHistory, doc = docume
         receiveHistory(history);
     }) : undefined;
     const requestHistory = ()=>{
-        if (!shared) return;
+        if (!receiveHistory) return;
         clearTimeout(historyTimer);
         const epoch = ++historyEpoch;
         historyTimer = setTimeout(()=>{
@@ -32,14 +32,22 @@ export function watchPage(ctx, receive, visibility, receiveHistory, doc = docume
         void ctx.broadcast("history.request", null).catch(()=>{});
     };
     requestHistory();
-    let cacheReady = !receiveHistory || shared;
     const startSnapshots = ()=>{
         const current = generation;
-        const accept = (snapshot)=>{
-            if (!stopped && visible && current === generation) receive(snapshot);
+        let pushed = false;
+        const accept = (raw)=>{
+            if (stopped || !visible || current !== generation) return false;
+            const snapshot = readSystemSnapshot(raw);
+            if (!snapshot) return false;
+            receive(snapshot);
+            return true;
         };
-        unsubscribe = ctx.system.onSnapshot(accept);
-        void ctx.system.snapshot().then(accept).catch(()=>{});
+        unsubscribe = ctx.onMessage("system.snapshot", (raw)=>{
+            if (accept(raw)) pushed = true;
+        });
+        void ctx.call("system.snapshot").then((raw)=>{
+            if (!pushed) accept(raw);
+        }).catch(()=>{});
     };
     const setVisible = (next)=>{
         if (stopped || visible === next) return;
@@ -51,18 +59,10 @@ export function watchPage(ctx, receive, visibility, receiveHistory, doc = docume
         visibility(next);
         if (!next) return;
         if (resuming) requestHistory();
-        if (cacheReady) startSnapshots();
+        startSnapshots();
     };
-    const fromDocument = ()=>setVisible(doc.visibilityState !== "hidden");
-    const offVisibility = ctx.ui?.onVisibility ? ctx.ui.onVisibility(setVisible) : (doc.addEventListener("visibilitychange", fromDocument), ()=>doc.removeEventListener("visibilitychange", fromDocument));
-    setVisible(ctx.ui?.onVisibility && ctx.ui.visible ? ctx.ui.visible() : doc.visibilityState !== "hidden");
-    if (receiveHistory && !shared) {
-        void readCachedHistory(historyEpoch).then(()=>{
-            if (stopped) return;
-            cacheReady = true;
-            if (visible) startSnapshots();
-        });
-    }
+    const offVisibility = ctx.ui.onVisibility(setVisible);
+    setVisible(ctx.ui.visible());
     return ()=>{
         stopped = true;
         clearTimeout(historyTimer);

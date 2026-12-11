@@ -2,52 +2,57 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHistoryAssembler, isSharedHistory } from "../ui/history.ts";
 import { watchPage } from "../ui/live.ts";
-import type { PageContext } from "../ui/context.ts";
 import type { Snapshot } from "../ui/shared.ts";
 
 const point = { t: 1, cpuUser: 2, cpuSys: 3, memPress: 4, memUsed: 5,
   gpu: 6, diskR: 7, diskW: 8, netRx: 9, netTx: 10 };
 const chunk = (seq = 1, index = 0, total = 1, points = [point]) => ({ seq, index, total, points });
-const snap = { timestampMs: 1 } as Snapshot;
+const snap: Snapshot = {
+  timestampMs: 1, uptimeSeconds: 100, chip: "Apple M4", loadAvg: [1, 1, 1],
+  cpu: { totalPct: 20, userPct: 15, systemPct: 5, idlePct: 80, eCorePct: 0,
+    pCorePct: 20, eCoreCount: 0, pCoreCount: 4, cores: [] },
+  memory: { totalBytes: 100, usedBytes: 50, appBytes: 30, wiredBytes: 10,
+    compressedBytes: 10, freeBytes: 50, swapUsedBytes: 0, swapTotalBytes: 0,
+    pressurePct: 20, pressureLevel: "normal" },
+  gpu: { available: false },
+  disk: { readBps: 0, writeBps: 0, volumes: [] },
+  network: { rxBps: 0, txBps: 0, interfaceName: "en0", rxTotalBytes: 0, txTotalBytes: 0 },
+  battery: { present: false, percent: 100, charging: false, pluggedIn: true },
+  top: { cpu: [], memory: [], network: [], disk: [], power: [] },
+};
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-function fixture(modern: boolean) {
-  const doc = Object.assign(new EventTarget(), { visibilityState: "visible" as DocumentVisibilityState });
-  let visible = true;
+function fixture(initiallyVisible = true) {
+  let visible = initiallyVisible;
   let visibility: ((next: boolean) => void) | undefined;
-  let listener: ((s: Snapshot) => void) | undefined;
-  let resolve: ((s: Snapshot) => void) | undefined;
-  let historyListener: ((raw: unknown) => void) | undefined;
+  let resolve: ((raw: unknown) => void) | undefined;
+  const listeners = new Map<string, (raw: unknown) => void>();
   const calls: string[] = [];
-  const ctx: PageContext = {
-    settings: { get: () => ({}), onChange: () => () => {} },
-    cache: { read: async () => { calls.push("cache"); return [point]; }, onCleared: () => () => {} },
-    desktop: { open: async () => {} },
-    system: {
-      onSnapshot(fn) { calls.push("subscribe"); listener = fn; return () => { calls.push("unsubscribe"); listener = undefined; }; },
-      snapshot() { calls.push("snapshot"); return new Promise((done) => { resolve = done; }); },
+  const ctx: Parameters<typeof watchPage>[0] = {
+    cache: { read: async () => { calls.push("cache"); return [point]; } },
+    call<T>(method: string) {
+      assert.equal(method, "system.snapshot");
+      calls.push("call");
+      return new Promise<T>((done) => { resolve = (raw) => done(raw as T); });
+    },
+    onMessage(topic, fn) {
+      calls.push(topic);
+      listeners.set(topic, fn);
+      return () => { calls.push(`off:${topic}`); listeners.delete(topic); };
+    },
+    broadcast: async (topic) => { calls.push(topic); },
+    ui: {
+      visible: () => visible,
+      frame: () => undefined,
+      onFrame: () => () => {},
+      onVisibility(fn) { visibility = fn; return () => { visibility = undefined; }; },
     },
   };
-  if (modern) {
-    ctx.ui = {
-      visible: () => visible,
-      onVisibility(fn) { visibility = fn; return () => { calls.push("offVisibility"); visibility = undefined; }; },
-    };
-    ctx.onMessage = (topic, fn) => {
-      calls.push(topic); historyListener = fn;
-      return () => { calls.push("offHistory"); historyListener = undefined; };
-    };
-    ctx.broadcast = async (topic) => { calls.push(topic); };
-  }
-  return { ctx, doc, calls,
-    setVisible(next: boolean) {
-      visible = next;
-      doc.visibilityState = next ? "visible" : "hidden";
-      if (modern) visibility?.(next);
-      else doc.dispatchEvent(new Event("visibilitychange"));
-    },
-    emit: () => listener?.(snap),
-    history: (raw: unknown) => historyListener?.(raw),
+  return {
+    ctx, calls,
+    setVisible(next: boolean) { visible = next; visibility?.(next); },
+    emit: (raw: unknown = snap) => listeners.get("system.snapshot")?.(raw),
+    history: (raw: unknown) => listeners.get("history")?.(raw),
     pending: () => resolve!,
   };
 }
@@ -91,9 +96,9 @@ test("分段拼装：乱序丢段不交、齐了交一次、新 seq 覆盖旧残
 
 test("历史超时：三秒未拼齐回退缓存，完成或退出取消回退", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const f = fixture(true);
+  const f = fixture();
   const histories: unknown[] = [];
-  const stop = watchPage(f.ctx, () => {}, () => {}, (h) => histories.push(h), f.doc);
+  const stop = watchPage(f.ctx, () => {}, () => {}, (h) => histories.push(h));
   f.history(chunk(1, 0, 2));
   t.mock.timers.tick(2999);
   await tick();
@@ -119,62 +124,62 @@ test("历史超时：三秒未拼齐回退缓存，完成或退出取消回退",
   assert.equal(f.calls.filter((v) => v === "cache").length, 1);
 });
 
-for (const modern of [true, false]) {
-  test(`页面生命周期：${modern ? "1.6" : "旧宿主"}`, async () => {
-    const f = fixture(modern);
-    const frames: Snapshot[] = [];
-    const histories: unknown[] = [];
-    const visibility: boolean[] = [];
-    const stop = watchPage(f.ctx, (s) => frames.push(s), (v) => visibility.push(v),
-      (h) => histories.push(h), f.doc);
-    await tick();
-    assert.deepEqual(visibility, [true]);
-    assert.equal(f.calls.filter((v) => v === "subscribe").length, 1);
-    assert.equal(f.calls.filter((v) => v === "snapshot").length, 1);
-    if (modern) {
-      assert.deepEqual(f.calls.slice(0, 2), ["history", "history.request"]);
-      assert.equal(f.calls.includes("cache"), false);
-      f.history(chunk());
-      f.history({ ...chunk(), points: [{}] });
-      assert.deepEqual(histories, [[point]]);
-      f.history(chunk(2, 0, 1, []));
-      assert.deepEqual(histories.at(-1), []);
-    } else {
-      assert.deepEqual(histories, [[point]]);
-      assert.ok(f.calls.indexOf("cache") < f.calls.indexOf("subscribe"));
-    }
-    f.emit();
-    assert.equal(frames.length, 1);
-    const stale = f.pending();
-    f.setVisible(false);
-    assert.equal(f.calls.at(-1), "unsubscribe");
-    f.emit();
-    stale(snap);
-    await tick();
-    assert.equal(frames.length, 1);
-    f.setVisible(true);
-    f.setVisible(true);
-    assert.equal(f.calls.filter((v) => v === "subscribe").length, 2);
-    assert.equal(f.calls.filter((v) => v === "snapshot").length, 2);
-    if (modern) assert.equal(f.calls.filter((v) => v === "history.request").length, 2);
-    f.pending()(snap);
-    await tick();
-    assert.equal(frames.length, 2);
-    stop();
-    f.setVisible(false);
-    f.emit();
-    assert.equal(frames.length, 2);
-    assert.equal(f.calls.filter((v) => v === "unsubscribe").length, 2);
-    if (modern) assert.ok(f.calls.includes("offHistory") && f.calls.includes("offVisibility"));
+test("页面生命周期：2.0 可见时接快照，隐藏和退出后停止", async () => {
+  const f = fixture();
+  const frames: Snapshot[] = [];
+  const histories: unknown[] = [];
+  const visibility: boolean[] = [];
+  const stop = watchPage(f.ctx, (s) => frames.push(s), (v) => visibility.push(v),
+    (h) => histories.push(h));
+  assert.deepEqual(visibility, [true]);
+  assert.deepEqual(f.calls, ["history", "history.request", "system.snapshot", "call"]);
+  f.history(chunk());
+  f.history({ ...chunk(), points: [{}] });
+  assert.deepEqual(histories, [[point]]);
+  f.history(chunk(2, 0, 1, []));
+  assert.deepEqual(histories.at(-1), []);
 
-    const hidden = fixture(modern);
-    hidden.setVisible(false);
-    const end = watchPage(hidden.ctx, () => {}, () => {}, () => {}, hidden.doc);
-    assert.equal(hidden.calls.includes("subscribe"), false);
-    assert.equal(hidden.calls.includes("snapshot"), false);
-    hidden.setVisible(true);
-    await tick();
-    assert.equal(hidden.calls.filter((v) => v === "subscribe").length, 1);
-    end();
-  });
-}
+  const stale = f.pending();
+  f.setVisible(false);
+  assert.equal(f.calls.at(-1), "off:system.snapshot");
+  f.emit();
+  f.setVisible(true);
+  f.setVisible(true);
+  assert.deepEqual(visibility, [true, false, true]);
+  assert.equal(f.calls.filter((v) => v === "call").length, 2);
+  assert.equal(f.calls.filter((v) => v === "history.request").length, 2);
+  stale(snap);
+  await tick();
+  assert.deepEqual(frames, []);
+  f.pending()(snap);
+  await tick();
+  assert.deepEqual(frames, [snap]);
+
+  stop();
+  f.setVisible(false);
+  f.emit();
+  assert.deepEqual(frames, [snap]);
+  assert.equal(f.calls.filter((v) => v === "off:system.snapshot").length, 2);
+  assert.ok(f.calls.includes("off:history"));
+
+  const hidden = fixture(false);
+  const end = watchPage(hidden.ctx, () => {}, () => {});
+  assert.deepEqual(hidden.calls, []);
+  hidden.setVisible(true);
+  assert.deepEqual(hidden.calls, ["system.snapshot", "call"]);
+  end();
+});
+
+test("页面快照校验且推送先到时忽略补帧", async () => {
+  const f = fixture();
+  const frames: Snapshot[] = [];
+  const stop = watchPage(f.ctx, (s) => frames.push(s), () => {});
+  f.emit({ timestampMs: 3 });
+  assert.deepEqual(frames, []);
+  const pushed = { ...snap, timestampMs: 2 };
+  f.emit(pushed);
+  f.pending()(snap);
+  await tick();
+  assert.deepEqual(frames, [pushed]);
+  stop();
+});

@@ -6,20 +6,16 @@ import {
   toHistoryPoint,
 } from "./history.ts";
 import { overview, readTopResource, recentTrend, TOP_RESOURCES, topProcesses } from "./tools.ts";
+import { SystemSampler } from "./system/sampler.ts";
 import type { HistoryPoint, SystemSnapshot } from "./types.ts";
 
-/**
- * 资源监控后台（Deskmate 沙箱宿主页面加载，调 activate）：
- * - 订阅宿主 ctx.system.onSnapshot（零宠物联动，遵守 product.md 第 83 条）；
- * - 维护滚动历史并低频落盘到隔离缓存 ctx.cache（响应 ctx.cache.onCleared 立即清空）；
- * - 按 refreshInterval 节流更新四款多尺寸 metrics 组件，减少跨进程序列化开销；
- * - 经 ctx.tools 给 agent 三个只看的工具（插件接口 1.5，Deskmate adr-016）：总览、Top 榜、最近走势。
- */
-
+/** 后台使用的插件接口 2.0 成员。 */
 interface HostContext {
-  broadcast?(topic: string, data: unknown): Promise<void>;
-  onMessage?(topic: string, fn: (data: unknown) => void): () => void;
-  onDispose?(fn: () => void | Promise<void>): () => void;
+  handle(method: string, fn: (params: unknown) => unknown): () => void;
+  broadcast(topic: string, data: unknown): Promise<void>;
+  onMessage(topic: string, fn: (data: unknown) => void): () => void;
+  onPresence(fn: (presence: { open: number; visible: number }) => void): () => void;
+  onDispose(fn: () => void | Promise<void>): () => void;
   settings: {
     get(): Record<string, unknown>;
     onChange(fn: (values: Record<string, unknown>) => void): () => void;
@@ -32,12 +28,7 @@ interface HostContext {
   widgets: {
     update(widget: string, view: Record<string, unknown> | null): Promise<void>;
   };
-  system: {
-    snapshot(): Promise<SystemSnapshot>;
-    onSnapshot(fn: (s: SystemSnapshot) => void): () => void;
-  };
-  /** 插件接口 1.5 才有；老版本 Deskmate 上没有就不登记 */
-  tools?: {
+  tools: {
     register(
       tools: Array<{
         name: string;
@@ -45,7 +36,7 @@ interface HostContext {
         description: string;
         inputSchema?: Record<string, unknown>;
         effect?: "read" | "local" | "outward";
-        run(args: Record<string, unknown>): unknown;
+        run(args: Record<string, unknown>, call: unknown): unknown;
       }>,
     ): Promise<void>;
   };
@@ -53,25 +44,26 @@ interface HostContext {
 
 const CACHE_FLUSH_MS = 15_000;
 
-export async function activate(ctx: HostContext): Promise<void> {
+export async function activate(
+  ctx: HostContext,
+  sampler: Pick<SystemSampler, "snapshot" | "subscribe" | "stop"> = new SystemSampler(),
+): Promise<void> {
   let settings = readMonitorSettings(ctx.settings.get());
   let history: HistoryPoint[] = restoreHistory(
     await ctx.cache.read("history").catch(() => null),
   );
   let historySeq = 0;
-  if (ctx.broadcast && ctx.onMessage) {
-    ctx.onMessage("history.request", () => {
-      const seq = ++historySeq;
-      const total = Math.max(1, Math.ceil(history.length / 100));
-      for (let index = 0; index < total; index++) {
-        const points = history.slice(index * 100, (index + 1) * 100);
-        void ctx.broadcast!("history", { seq, index, total, points }).catch(() => {});
-      }
-    });
-  }
-  ctx.onDispose?.(async () => {
-    await ctx.cache.write("history", history);
+  const offHistory = ctx.onMessage("history.request", () => {
+    const seq = ++historySeq;
+    const total = Math.max(1, Math.ceil(history.length / 100));
+    for (let index = 0; index < total; index++) {
+      const points = history.slice(index * 100, (index + 1) * 100);
+      void ctx.broadcast("history", { seq, index, total, points }).catch(() => {});
+    }
   });
+  const offSnapshot = ctx.handle("system.snapshot", () => sampler.snapshot());
+  let visible = 0;
+  const offPresence = ctx.onPresence((presence) => { visible = presence.visible; });
   let lastWidgetPush = 0;
   let lastCacheFlush = Date.now();
   let lastSnapshot: SystemSnapshot | undefined;
@@ -88,12 +80,13 @@ export async function activate(ctx: HostContext): Promise<void> {
       const serialized = JSON.stringify(view);
       if (lastJson.get(id) === serialized) continue;
       lastJson.set(id, serialized);
-      void ctx.widgets.update(id, view as unknown as Record<string, unknown>);
+      void ctx.widgets.update(id, view as unknown as Record<string, unknown>).catch(() => {});
     }
   };
 
   const handleSnapshot = (snap: SystemSnapshot) => {
     lastSnapshot = snap;
+    if (visible > 0) void ctx.broadcast("system.snapshot", snap).catch(() => {});
     history = appendHistory(history, toHistoryPoint(snap));
     void pushWidgets(snap);
     const now = Date.now();
@@ -103,24 +96,21 @@ export async function activate(ctx: HostContext): Promise<void> {
     }
   };
 
-  ctx.settings.onChange((next) => {
+  const offSettings = ctx.settings.onChange((next) => {
     settings = readMonitorSettings(next);
     if (lastSnapshot) void pushWidgets(lastSnapshot, true);
   });
 
-  ctx.cache.onCleared(() => {
+  const offCache = ctx.cache.onCleared(() => {
     history = [];
     lastCacheFlush = Date.now();
     if (lastSnapshot) void pushWidgets(lastSnapshot, true);
   });
 
-  const fresh = async (): Promise<SystemSnapshot> =>
-    lastSnapshot && Date.now() - lastSnapshot.timestampMs < 5000
-      ? lastSnapshot
-      : ctx.system.snapshot();
+  const fresh = () => sampler.snapshot(5000);
 
   void ctx.tools
-    ?.register([
+    .register([
       {
         name: "system_overview",
         title: "系统总览",
@@ -167,11 +157,15 @@ export async function activate(ctx: HostContext): Promise<void> {
     ])
     .catch(() => {});
 
-  ctx.system.onSnapshot(handleSnapshot);
-  try {
-    const initial = await ctx.system.snapshot();
-    handleSnapshot(initial);
-  } catch {
-    // 等待下一次快照推送
-  }
+  // 组件和滚动历史独立于页面可见性，插件启用期间保持采样。
+  sampler.subscribe(handleSnapshot);
+  ctx.onDispose(async () => {
+    sampler.stop();
+    offPresence();
+    offSnapshot();
+    offHistory();
+    offSettings();
+    offCache();
+    await ctx.cache.write("history", history);
+  });
 }

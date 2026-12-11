@@ -2,7 +2,7 @@ import { formatBytes, formatRate, formatUptime } from "./format.ts";
 import type { HistoryPoint, SystemSnapshot, TopProcessItem } from "./types.ts";
 
 /**
- * 交给 agent 的工具（Deskmate 插件接口 1.5，ctx.tools，Deskmate adr-016）：都是只看，
+ * 交给 agent 的工具（Deskmate 插件接口 2.0，ctx.tools，Deskmate adr-016）：都是只看，
  * 结果同时带一句人读的话和结构化的数（宿主把对象原样作为 structuredContent 交给 agent）。
  * 纯函数，单测直接喂快照。
  */

@@ -1,28 +1,29 @@
 import { readMonitorSettings } from "./format.js";
 import { appendHistory, buildWidgetViews, restoreHistory, toHistoryPoint } from "./history.js";
 import { overview, readTopResource, recentTrend, TOP_RESOURCES, topProcesses } from "./tools.js";
+import { SystemSampler } from "./system/sampler.js";
 const CACHE_FLUSH_MS = 15_000;
-export async function activate(ctx) {
+export async function activate(ctx, sampler = new SystemSampler()) {
     let settings = readMonitorSettings(ctx.settings.get());
     let history = restoreHistory(await ctx.cache.read("history").catch(()=>null));
     let historySeq = 0;
-    if (ctx.broadcast && ctx.onMessage) {
-        ctx.onMessage("history.request", ()=>{
-            const seq = ++historySeq;
-            const total = Math.max(1, Math.ceil(history.length / 100));
-            for(let index = 0; index < total; index++){
-                const points = history.slice(index * 100, (index + 1) * 100);
-                void ctx.broadcast("history", {
-                    seq,
-                    index,
-                    total,
-                    points
-                }).catch(()=>{});
-            }
-        });
-    }
-    ctx.onDispose?.(async ()=>{
-        await ctx.cache.write("history", history);
+    const offHistory = ctx.onMessage("history.request", ()=>{
+        const seq = ++historySeq;
+        const total = Math.max(1, Math.ceil(history.length / 100));
+        for(let index = 0; index < total; index++){
+            const points = history.slice(index * 100, (index + 1) * 100);
+            void ctx.broadcast("history", {
+                seq,
+                index,
+                total,
+                points
+            }).catch(()=>{});
+        }
+    });
+    const offSnapshot = ctx.handle("system.snapshot", ()=>sampler.snapshot());
+    let visible = 0;
+    const offPresence = ctx.onPresence((presence)=>{
+        visible = presence.visible;
     });
     let lastWidgetPush = 0;
     let lastCacheFlush = Date.now();
@@ -39,11 +40,12 @@ export async function activate(ctx) {
             const serialized = JSON.stringify(view);
             if (lastJson.get(id) === serialized) continue;
             lastJson.set(id, serialized);
-            void ctx.widgets.update(id, view);
+            void ctx.widgets.update(id, view).catch(()=>{});
         }
     };
     const handleSnapshot = (snap)=>{
         lastSnapshot = snap;
+        if (visible > 0) void ctx.broadcast("system.snapshot", snap).catch(()=>{});
         history = appendHistory(history, toHistoryPoint(snap));
         void pushWidgets(snap);
         const now = Date.now();
@@ -52,17 +54,17 @@ export async function activate(ctx) {
             void ctx.cache.write("history", history).catch(()=>{});
         }
     };
-    ctx.settings.onChange((next)=>{
+    const offSettings = ctx.settings.onChange((next)=>{
         settings = readMonitorSettings(next);
         if (lastSnapshot) void pushWidgets(lastSnapshot, true);
     });
-    ctx.cache.onCleared(()=>{
+    const offCache = ctx.cache.onCleared(()=>{
         history = [];
         lastCacheFlush = Date.now();
         if (lastSnapshot) void pushWidgets(lastSnapshot, true);
     });
-    const fresh = async ()=>lastSnapshot && Date.now() - lastSnapshot.timestampMs < 5000 ? lastSnapshot : ctx.system.snapshot();
-    void ctx.tools?.register([
+    const fresh = ()=>sampler.snapshot(5000);
+    void ctx.tools.register([
         {
             name: "system_overview",
             title: "系统总览",
@@ -117,9 +119,14 @@ export async function activate(ctx) {
             run: (args)=>recentTrend(history, typeof args.minutes === "number" ? args.minutes : 3)
         }
     ]).catch(()=>{});
-    ctx.system.onSnapshot(handleSnapshot);
-    try {
-        const initial = await ctx.system.snapshot();
-        handleSnapshot(initial);
-    } catch  {}
+    sampler.subscribe(handleSnapshot);
+    ctx.onDispose(async ()=>{
+        sampler.stop();
+        offPresence();
+        offSnapshot();
+        offHistory();
+        offSettings();
+        offCache();
+        await ctx.cache.write("history", history);
+    });
 }

@@ -4,6 +4,9 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "paths": { "/__deskmate/sdk.js": ["./ui/context.ts"] },
     "noUncheckedIndexedAccess": true,
     "skipLibCheck": true,
     "lib": ["ES2023", "DOM"]
