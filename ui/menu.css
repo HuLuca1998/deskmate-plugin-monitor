@@ -19,10 +19,10 @@ body {
   justify-content: space-between;
   gap: 8px;
   padding: 8px 12px;
-  border-radius: var(--radius);
-  background: var(--m-surface);
-  border: 1px solid var(--m-border);
-  box-shadow: var(--m-card-shadow);
+  border-radius: calc(var(--radius) + 2px);
+  background: var(--tile-surface, var(--m-surface));
+  border: 0;
+  box-shadow: var(--shadow-tile, inset 0 0 0 1px var(--m-border));
 }
 
 .hw-meta {

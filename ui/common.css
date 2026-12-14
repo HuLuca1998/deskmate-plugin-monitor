@@ -77,20 +77,21 @@ body {
   background: color-mix(in srgb, var(--foreground) 28%, transparent);
 }
 
+/* 卡片和 Deskmate 首页的格子同一套质感：宿主给的 --tile-surface 底、--shadow-tile 的细边和顶光；
+   单独打开（没有宿主变量）时退回原来的细边 */
 .card {
-  background: var(--m-surface);
-  border: 1px solid var(--m-border);
-  border-radius: var(--radius);
-  box-shadow: var(--m-card-shadow);
-  padding: 12px 14px;
+  background: var(--tile-surface, var(--m-surface));
+  border: 0;
+  border-radius: calc(var(--radius) + 2px);
+  box-shadow: var(--shadow-tile, inset 0 0 0 1px var(--m-border), var(--m-card-shadow));
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  transition: border-color 180ms ease;
 }
 
 .card:hover {
-  border-color: var(--m-border-strong);
+  box-shadow: var(--shadow-tile-hover, inset 0 0 0 1px var(--m-border-strong), var(--m-card-shadow));
 }
 
 .card-head {
@@ -100,11 +101,11 @@ body {
   gap: 8px;
 }
 
+/* 标题用正文色：强调色留给数据本身（和宿主「强调色只给要看的地方」一致） */
 .card-title {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--primary);
+  color: var(--foreground);
   display: inline-flex;
   align-items: center;
   gap: 6px;
