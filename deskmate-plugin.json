@@ -2,7 +2,7 @@
   "id": "monitor",
   "name": "资源监控",
   "description": "对标 iStat Menus 的本机资源监控：CPU 能效/性能核、内存压力与细分、GPU、磁盘读写、网络速率、电池功耗及五大资源占用 Top 榜，提供菜单仪表盘、多尺寸首页/灵动岛组件与双尺寸桌面浮窗。",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "engines": {
     "deskmate": "^2.0"
   },
@@ -26,12 +26,30 @@
         "title": "系统总览",
         "description": "实时展示 CPU、GPU、内存压力与网速四合一系统状态；高负载、编译、跑容器时适合放在首页前排，也支持 4×1 放灵动岛常驻顶行。",
         "sizes": [
-          [4, 1],
-          [2, 1],
-          [6, 1],
-          [2, 2],
-          [4, 2],
-          [6, 3]
+          [
+            4,
+            1
+          ],
+          [
+            2,
+            1
+          ],
+          [
+            6,
+            1
+          ],
+          [
+            2,
+            2
+          ],
+          [
+            4,
+            2
+          ],
+          [
+            6,
+            3
+          ]
         ]
       },
       {
@@ -39,10 +57,22 @@
         "title": "处理器",
         "description": "实时展示 CPU 总占用、能效核/性能核占比、实时主频/温度与迷你趋势柱图。",
         "sizes": [
-          [2, 1],
-          [1, 1],
-          [2, 2],
-          [4, 2]
+          [
+            2,
+            1
+          ],
+          [
+            1,
+            1
+          ],
+          [
+            2,
+            2
+          ],
+          [
+            4,
+            2
+          ]
         ]
       },
       {
@@ -50,10 +80,22 @@
         "title": "内存与压力",
         "description": "实时展示 macOS 内存压力百分比、已用内存与 App/联动/已压缩内存状态。",
         "sizes": [
-          [2, 1],
-          [1, 1],
-          [2, 2],
-          [4, 2]
+          [
+            2,
+            1
+          ],
+          [
+            1,
+            1
+          ],
+          [
+            2,
+            2
+          ],
+          [
+            4,
+            2
+          ]
         ]
       },
       {
@@ -61,10 +103,22 @@
         "title": "网络与磁盘",
         "description": "实时展示网络下载/上传速率与磁盘读/写速率，适合传输大文件或编译构建时查看。",
         "sizes": [
-          [2, 1],
-          [4, 1],
-          [2, 2],
-          [4, 2]
+          [
+            2,
+            1
+          ],
+          [
+            4,
+            1
+          ],
+          [
+            2,
+            2
+          ],
+          [
+            4,
+            2
+          ]
         ]
       }
     ],
@@ -90,9 +144,18 @@
           "label": "组件刷新频率",
           "default": "balanced",
           "options": [
-            { "value": "fast", "label": "实时（1.5 秒）" },
-            { "value": "balanced", "label": "均衡（2 秒）" },
-            { "value": "eco", "label": "省电（5 秒）" }
+            {
+              "value": "fast",
+              "label": "实时（1.5 秒）"
+            },
+            {
+              "value": "balanced",
+              "label": "均衡（2 秒）"
+            },
+            {
+              "value": "eco",
+              "label": "省电（5 秒）"
+            }
           ]
         },
         {
@@ -101,8 +164,14 @@
           "label": "温度单位",
           "default": "celsius",
           "options": [
-            { "value": "celsius", "label": "摄氏度 (°C)" },
-            { "value": "fahrenheit", "label": "华氏度 (°F)" }
+            {
+              "value": "celsius",
+              "label": "摄氏度 (°C)"
+            },
+            {
+              "value": "fahrenheit",
+              "label": "华氏度 (°F)"
+            }
           ]
         },
         {
@@ -111,8 +180,14 @@
           "label": "网速单位",
           "default": "bytes",
           "options": [
-            { "value": "bytes", "label": "字节速率 (KB/s, MB/s)" },
-            { "value": "bits", "label": "比特速率 (Kbps, Mbps)" }
+            {
+              "value": "bytes",
+              "label": "字节速率 (KB/s, MB/s)"
+            },
+            {
+              "value": "bits",
+              "label": "比特速率 (Kbps, Mbps)"
+            }
           ]
         },
         {
@@ -121,8 +196,14 @@
           "label": "内存主读数",
           "default": "pressure",
           "options": [
-            { "value": "pressure", "label": "内存压力 (%)" },
-            { "value": "used", "label": "已用内存 (%)" }
+            {
+              "value": "pressure",
+              "label": "内存压力 (%)"
+            },
+            {
+              "value": "used",
+              "label": "已用内存 (%)"
+            }
           ]
         },
         {
@@ -131,9 +212,18 @@
           "label": "图表历史时长",
           "default": "m3",
           "options": [
-            { "value": "m1", "label": "最近 1 分钟" },
-            { "value": "m3", "label": "最近 3 分钟" },
-            { "value": "m10", "label": "最近 10 分钟" }
+            {
+              "value": "m1",
+              "label": "最近 1 分钟"
+            },
+            {
+              "value": "m3",
+              "label": "最近 3 分钟"
+            },
+            {
+              "value": "m10",
+              "label": "最近 10 分钟"
+            }
           ]
         },
         {
