@@ -2,16 +2,20 @@ import { connect } from "/__deskmate/sdk.js";
 import type { PageContext } from "./context.ts";
 import { watchPage } from "./live.ts";
 import {
+  createSlotStore,
   esc,
   fmtBytes,
   fmtRate,
   fmtTemp,
   fmtUptime,
+  gpuExtraGauges,
   type HistoryPoint,
+  memoryBreakdown,
   parseSettings,
   pointFromSnapshot,
   pressureColor,
   renderBidirChart,
+  renderCoreRings,
   renderCpuChart,
   renderMemoryRing,
   renderRing,
@@ -36,21 +40,7 @@ let rafId = 0;
 let mounted = false;
 let openHudFn: (() => void) | undefined;
 
-const slots = new Map<string, HTMLElement>();
-
-function slot(name: string): HTMLElement | undefined {
-  return slots.get(name);
-}
-
-function setHtml(name: string, html: string): void {
-  const el = slot(name);
-  if (el) el.innerHTML = html;
-}
-
-function setText(name: string, text: string): void {
-  const el = slot(name);
-  if (el && el.textContent !== text) el.textContent = text;
-}
+const slots = createSlotStore(root);
 
 function filteredHistory(): HistoryPoint[] {
   const cutoff = Date.now() - windowSec * 1000;
@@ -138,11 +128,7 @@ function ensureShell(): void {
     </section>
   `;
 
-  slots.clear();
-  for (const el of root.querySelectorAll<HTMLElement>("[data-slot]")) {
-    const k = el.dataset.slot;
-    if (k) slots.set(k, el);
-  }
+  slots.collect();
 }
 
 function syncTabClasses(): void {
@@ -157,7 +143,7 @@ function syncTabClasses(): void {
 function renderTopOnly(): void {
   if (!snapshot) return;
   syncTabClasses();
-  setHtml("top-list", renderTopList(activeTopTab, snapshot, settings));
+  slots.setHtml("top-list", renderTopList(activeTopTab, snapshot, settings));
 }
 
 function paint(): void {
@@ -176,15 +162,9 @@ function paint(): void {
 
   const s = snapshot;
   const hist = filteredHistory();
-  const memUsedPct =
-    s.memory.totalBytes > 0
-      ? Math.round((s.memory.usedBytes / s.memory.totalBytes) * 100)
-      : 0;
-  const appRatio = s.memory.totalBytes > 0 ? s.memory.appBytes / s.memory.totalBytes : 0;
-  const wiredRatio = s.memory.totalBytes > 0 ? s.memory.wiredBytes / s.memory.totalBytes : 0;
-  const compRatio = s.memory.totalBytes > 0 ? s.memory.compressedBytes / s.memory.totalBytes : 0;
+  const { usedPct: memUsedPct, appRatio, wiredRatio, compRatio } = memoryBreakdown(s.memory);
 
-  setHtml(
+  slots.setHtml(
     "hw-meta",
     `
       <span class="chip-badge">${esc(s.chip)}</span>
@@ -202,22 +182,11 @@ function paint(): void {
   ]
     .filter(Boolean)
     .join(" · ");
-  setText("cpu-meta", cpuHeaderMeta);
+  slots.setText("cpu-meta", cpuHeaderMeta);
 
-  const coreRings = s.cpu.cores
-    .map((c) =>
-      renderRing({
-        ratio: c.pct / 100,
-        size: 22,
-        stroke: 2.8,
-        color: c.kind === "e" ? "var(--m-sys)" : "var(--m-user)",
-        valueHtml: "",
-        title: `${c.kind === "e" ? "能效核心" : "性能核心"} #${c.id + 1}: ${Math.round(c.pct)}%`,
-      }),
-    )
-    .join("");
+  const coreRings = renderCoreRings(s.cpu.cores, 22, 2.8);
 
-  setHtml(
+  slots.setHtml(
     "cpu-body",
     `
       <div style="display:flex;flex-direction:column;gap:8px">
@@ -240,11 +209,11 @@ function paint(): void {
     `,
   );
 
-  setText(
+  slots.setText(
     "mem-meta",
     `${fmtBytes(s.memory.usedBytes)} / ${fmtBytes(s.memory.totalBytes, 0)}`,
   );
-  setHtml(
+  slots.setHtml(
     "mem-body",
     `
       <div style="display:flex;flex-direction:column;gap:8px">
@@ -278,14 +247,7 @@ function paint(): void {
 
   const gpuUsage = s.gpu.usagePct ?? 0;
   const gpuMemPct = s.gpu.memoryPct ?? 0;
-  const thirdGpu =
-    s.gpu.tempC !== undefined
-      ? { ratio: Math.min(1, s.gpu.tempC / 105), val: fmtTemp(s.gpu.tempC, settings.tempUnit), lbl: "温度", color: "var(--m-warn)" }
-      : { ratio: (s.gpu.rendererPct ?? 0) / 100, val: `${Math.round(s.gpu.rendererPct ?? 0)}%`, lbl: "渲染", color: "var(--m-user)" };
-  const fourthGpu =
-    s.gpu.freqGhz !== undefined
-      ? { ratio: Math.min(1, s.gpu.freqGhz / 1.6), val: `${s.gpu.freqGhz.toFixed(2)}`, lbl: "GHz", color: "var(--m-ok)" }
-      : { ratio: (s.gpu.tilerPct ?? 0) / 100, val: `${Math.round(s.gpu.tilerPct ?? 0)}%`, lbl: "图块", color: "var(--m-sys)" };
+  const { third: thirdGpu, fourth: fourthGpu } = gpuExtraGauges(s.gpu, settings.tempUnit);
   const battTime =
     s.battery.timeRemainingMin !== undefined
       ? `${Math.floor(s.battery.timeRemainingMin / 60)} 小时 ${s.battery.timeRemainingMin % 60} 分`
@@ -293,7 +255,7 @@ function paint(): void {
         ? "交流电源供电"
         : "估算中";
 
-  setText(
+  slots.setText(
     "gpu-meta",
     s.gpu.memoryUsedBytes !== undefined
       ? `显存 ${fmtBytes(s.gpu.memoryUsedBytes)}`
@@ -301,7 +263,7 @@ function paint(): void {
         ? "Apple GPU"
         : "不可用",
   );
-  setHtml(
+  slots.setHtml(
     "gpu-body",
     `
       <div style="display:flex;flex-direction:column;gap:8px">
@@ -359,11 +321,11 @@ function paint(): void {
     "net",
     40,
   );
-  setText(
+  slots.setText(
     "net-meta",
     `${s.network.interfaceName}${s.network.localIp ? ` · ${s.network.localIp}` : ""}`,
   );
-  setHtml(
+  slots.setHtml(
     "net-body",
     `
       <div style="display:flex;flex-direction:column;gap:8px">
@@ -407,11 +369,11 @@ function paint(): void {
     `,
     )
     .join("");
-  setText(
+  slots.setText(
     "disk-meta",
     `读峰 ${fmtRate(diskChart.peakUp)} · 写峰 ${fmtRate(diskChart.peakDown)}`,
   );
-  setHtml(
+  slots.setHtml(
     "disk-body",
     `
       <div style="display:flex;flex-direction:column;gap:8px">
@@ -431,7 +393,7 @@ function paint(): void {
     `,
   );
 
-  setHtml("top-list", renderTopList(activeTopTab, s, settings));
+  slots.setHtml("top-list", renderTopList(activeTopTab, s, settings));
 }
 
 function scheduleRender(): void {

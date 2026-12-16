@@ -1,13 +1,13 @@
 import { connect } from "/__deskmate/sdk.js";
 import { watchPage } from "./live.js";
-import { esc, fmtRate, fmtTemp, fmtUptime, parseSettings, pressureColor, renderRing } from "./shared.js";
+import { createSlotStore, esc, fmtRate, fmtTemp, fmtUptime, parseSettings, pressureColor, renderRing } from "./shared.js";
 const root = document.getElementById("app");
 let snapshot;
 let settings = parseSettings(undefined);
 let visible = document.visibilityState !== "hidden";
 let rafId = 0;
 let mounted = false;
-const slots = new Map();
+const slots = createSlotStore(root);
 function ensureShell() {
     if (mounted) return;
     mounted = true;
@@ -24,15 +24,7 @@ function ensureShell() {
       <span data-slot="up"></span>
     </div>
   `;
-    slots.clear();
-    for (const el of root.querySelectorAll("[data-slot]")){
-        const k = el.dataset.slot;
-        if (k) slots.set(k, el);
-    }
-}
-function setText(k, text) {
-    const el = slots.get(k);
-    if (el && el.textContent !== text) el.textContent = text;
+    slots.collect();
 }
 function paint() {
     rafId = 0;
@@ -49,49 +41,46 @@ function paint() {
     const gpuPct = s.gpu.available ? Math.round(s.gpu.usagePct ?? 0) : 0;
     const memUsedPct = s.memory.totalBytes > 0 ? Math.round(s.memory.usedBytes / s.memory.totalBytes * 100) : 0;
     const pressPct = Math.round(s.memory.pressurePct);
-    const ringsEl = slots.get("rings");
-    if (ringsEl) {
-        ringsEl.innerHTML = `
+    slots.setHtml("rings", `
       ${renderRing({
-            ratio: cpuPct / 100,
-            size: 60,
-            stroke: 5,
-            color: cpuPct >= 85 ? "var(--m-danger)" : cpuPct >= 65 ? "var(--m-warn)" : "var(--m-user)",
-            valueHtml: `<span style="font-size:13px">${cpuPct}%</span>`,
-            labelHtml: `<span style="font-size:9px">${s.cpu.tempC !== undefined ? esc(fmtTemp(s.cpu.tempC, settings.tempUnit)) : "CPU"}</span>`
-        })}
+        ratio: cpuPct / 100,
+        size: 60,
+        stroke: 5,
+        color: cpuPct >= 85 ? "var(--m-danger)" : cpuPct >= 65 ? "var(--m-warn)" : "var(--m-user)",
+        valueHtml: `<span style="font-size:13px">${cpuPct}%</span>`,
+        labelHtml: `<span style="font-size:9px">${s.cpu.tempC !== undefined ? esc(fmtTemp(s.cpu.tempC, settings.tempUnit)) : "CPU"}</span>`
+    })}
       ${renderRing({
-            ratio: gpuPct / 100,
-            size: 60,
-            stroke: 5,
-            color: "var(--m-sys)",
-            valueHtml: `<span style="font-size:13px">${s.gpu.available ? `${gpuPct}%` : "—"}</span>`,
-            labelHtml: `<span style="font-size:9px">GPU</span>`
-        })}
+        ratio: gpuPct / 100,
+        size: 60,
+        stroke: 5,
+        color: "var(--m-sys)",
+        valueHtml: `<span style="font-size:13px">${s.gpu.available ? `${gpuPct}%` : "—"}</span>`,
+        labelHtml: `<span style="font-size:9px">GPU</span>`
+    })}
       ${renderRing({
-            ratio: pressPct / 100,
-            size: 60,
-            stroke: 5,
-            color: pressureColor(s.memory.pressureLevel),
-            valueHtml: `<span style="font-size:13px">${pressPct}%</span>`,
-            labelHtml: `<span style="font-size:9px">压力</span>`
-        })}
+        ratio: pressPct / 100,
+        size: 60,
+        stroke: 5,
+        color: pressureColor(s.memory.pressureLevel),
+        valueHtml: `<span style="font-size:13px">${pressPct}%</span>`,
+        labelHtml: `<span style="font-size:9px">压力</span>`
+    })}
       ${renderRing({
-            ratio: memUsedPct / 100,
-            size: 60,
-            stroke: 5,
-            color: "var(--m-user)",
-            valueHtml: `<span style="font-size:13px">${memUsedPct}%</span>`,
-            labelHtml: `<span style="font-size:9px">内存</span>`
-        })}
-    `;
-    }
-    setText("rx", fmtRate(s.network.rxBps, settings.netUnit));
-    setText("tx", fmtRate(s.network.txBps, settings.netUnit));
-    setText("dr", fmtRate(s.disk.readBps));
-    setText("dw", fmtRate(s.disk.writeBps));
-    setText("chip", s.chip);
-    setText("up", `开机 ${fmtUptime(s.uptimeSeconds)}`);
+        ratio: memUsedPct / 100,
+        size: 60,
+        stroke: 5,
+        color: "var(--m-user)",
+        valueHtml: `<span style="font-size:13px">${memUsedPct}%</span>`,
+        labelHtml: `<span style="font-size:9px">内存</span>`
+    })}
+    `);
+    slots.setText("rx", fmtRate(s.network.rxBps, settings.netUnit));
+    slots.setText("tx", fmtRate(s.network.txBps, settings.netUnit));
+    slots.setText("dr", fmtRate(s.disk.readBps));
+    slots.setText("dw", fmtRate(s.disk.writeBps));
+    slots.setText("chip", s.chip);
+    slots.setText("up", `开机 ${fmtUptime(s.uptimeSeconds)}`);
 }
 function scheduleRender() {
     if (!visible) {

@@ -1,6 +1,6 @@
 import { connect } from "/__deskmate/sdk.js";
 import { watchPage } from "./live.js";
-import { esc, fmtBytes, fmtRate, fmtTemp, fmtUptime, parseSettings, pointFromSnapshot, pressureColor, renderBidirChart, renderCpuChart, renderMemoryRing, renderRing, renderTopList, TOP_TABS } from "./shared.js";
+import { createSlotStore, esc, fmtBytes, fmtRate, fmtTemp, fmtUptime, gpuExtraGauges, memoryBreakdown, parseSettings, pointFromSnapshot, pressureColor, renderBidirChart, renderCoreRings, renderCpuChart, renderMemoryRing, renderRing, renderTopList, TOP_TABS } from "./shared.js";
 const root = document.getElementById("app");
 const ICON_PIN_HUD = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>`;
 let snapshot;
@@ -12,18 +12,7 @@ let visible = document.visibilityState !== "hidden";
 let rafId = 0;
 let mounted = false;
 let openHudFn;
-const slots = new Map();
-function slot(name) {
-    return slots.get(name);
-}
-function setHtml(name, html) {
-    const el = slot(name);
-    if (el) el.innerHTML = html;
-}
-function setText(name, text) {
-    const el = slot(name);
-    if (el && el.textContent !== text) el.textContent = text;
-}
+const slots = createSlotStore(root);
 function filteredHistory() {
     const cutoff = Date.now() - windowSec * 1000;
     const list = history.filter((h)=>h.t >= cutoff);
@@ -106,11 +95,7 @@ function ensureShell() {
       </article>
     </section>
   `;
-    slots.clear();
-    for (const el of root.querySelectorAll("[data-slot]")){
-        const k = el.dataset.slot;
-        if (k) slots.set(k, el);
-    }
+    slots.collect();
 }
 function syncTabClasses() {
     for (const btn of root.querySelectorAll("[data-top]")){
@@ -123,7 +108,7 @@ function syncTabClasses() {
 function renderTopOnly() {
     if (!snapshot) return;
     syncTabClasses();
-    setHtml("top-list", renderTopList(activeTopTab, snapshot, settings));
+    slots.setHtml("top-list", renderTopList(activeTopTab, snapshot, settings));
 }
 function paint() {
     rafId = 0;
@@ -140,11 +125,8 @@ function paint() {
     syncTabClasses();
     const s = snapshot;
     const hist = filteredHistory();
-    const memUsedPct = s.memory.totalBytes > 0 ? Math.round(s.memory.usedBytes / s.memory.totalBytes * 100) : 0;
-    const appRatio = s.memory.totalBytes > 0 ? s.memory.appBytes / s.memory.totalBytes : 0;
-    const wiredRatio = s.memory.totalBytes > 0 ? s.memory.wiredBytes / s.memory.totalBytes : 0;
-    const compRatio = s.memory.totalBytes > 0 ? s.memory.compressedBytes / s.memory.totalBytes : 0;
-    setHtml("hw-meta", `
+    const { usedPct: memUsedPct, appRatio, wiredRatio, compRatio } = memoryBreakdown(s.memory);
+    slots.setHtml("hw-meta", `
       <span class="chip-badge">${esc(s.chip)}</span>
       <span class="mono">开机 ${esc(fmtUptime(s.uptimeSeconds))}</span>
       <span class="mono">负载 ${s.loadAvg.map((n)=>n.toFixed(2)).join(" · ")}</span>
@@ -156,16 +138,9 @@ function paint() {
         s.cpu.powerW !== undefined ? `${s.cpu.powerW.toFixed(1)} W` : "",
         `${Math.round(s.cpu.totalPct)}%`
     ].filter(Boolean).join(" · ");
-    setText("cpu-meta", cpuHeaderMeta);
-    const coreRings = s.cpu.cores.map((c)=>renderRing({
-            ratio: c.pct / 100,
-            size: 22,
-            stroke: 2.8,
-            color: c.kind === "e" ? "var(--m-sys)" : "var(--m-user)",
-            valueHtml: "",
-            title: `${c.kind === "e" ? "能效核心" : "性能核心"} #${c.id + 1}: ${Math.round(c.pct)}%`
-        })).join("");
-    setHtml("cpu-body", `
+    slots.setText("cpu-meta", cpuHeaderMeta);
+    const coreRings = renderCoreRings(s.cpu.cores, 22, 2.8);
+    slots.setHtml("cpu-body", `
       <div style="display:flex;flex-direction:column;gap:8px">
         ${renderCpuChart(hist, 44)}
         <div class="legend">
@@ -180,8 +155,8 @@ function paint() {
               </div>` : ""}
       </div>
     `);
-    setText("mem-meta", `${fmtBytes(s.memory.usedBytes)} / ${fmtBytes(s.memory.totalBytes, 0)}`);
-    setHtml("mem-body", `
+    slots.setText("mem-meta", `${fmtBytes(s.memory.usedBytes)} / ${fmtBytes(s.memory.totalBytes, 0)}`);
+    slots.setHtml("mem-body", `
       <div style="display:flex;flex-direction:column;gap:8px">
         <div class="mem-gauges">
           ${renderRing({
@@ -211,31 +186,10 @@ function paint() {
     `);
     const gpuUsage = s.gpu.usagePct ?? 0;
     const gpuMemPct = s.gpu.memoryPct ?? 0;
-    const thirdGpu = s.gpu.tempC !== undefined ? {
-        ratio: Math.min(1, s.gpu.tempC / 105),
-        val: fmtTemp(s.gpu.tempC, settings.tempUnit),
-        lbl: "温度",
-        color: "var(--m-warn)"
-    } : {
-        ratio: (s.gpu.rendererPct ?? 0) / 100,
-        val: `${Math.round(s.gpu.rendererPct ?? 0)}%`,
-        lbl: "渲染",
-        color: "var(--m-user)"
-    };
-    const fourthGpu = s.gpu.freqGhz !== undefined ? {
-        ratio: Math.min(1, s.gpu.freqGhz / 1.6),
-        val: `${s.gpu.freqGhz.toFixed(2)}`,
-        lbl: "GHz",
-        color: "var(--m-ok)"
-    } : {
-        ratio: (s.gpu.tilerPct ?? 0) / 100,
-        val: `${Math.round(s.gpu.tilerPct ?? 0)}%`,
-        lbl: "图块",
-        color: "var(--m-sys)"
-    };
+    const { third: thirdGpu, fourth: fourthGpu } = gpuExtraGauges(s.gpu, settings.tempUnit);
     const battTime = s.battery.timeRemainingMin !== undefined ? `${Math.floor(s.battery.timeRemainingMin / 60)} 小时 ${s.battery.timeRemainingMin % 60} 分` : s.battery.pluggedIn ? "交流电源供电" : "估算中";
-    setText("gpu-meta", s.gpu.memoryUsedBytes !== undefined ? `显存 ${fmtBytes(s.gpu.memoryUsedBytes)}` : s.gpu.available ? "Apple GPU" : "不可用");
-    setHtml("gpu-body", `
+    slots.setText("gpu-meta", s.gpu.memoryUsedBytes !== undefined ? `显存 ${fmtBytes(s.gpu.memoryUsedBytes)}` : s.gpu.available ? "Apple GPU" : "不可用");
+    slots.setHtml("gpu-body", `
       <div style="display:flex;flex-direction:column;gap:8px">
         <div class="gpu-gauges">
           ${renderRing({
@@ -278,8 +232,8 @@ function paint() {
       </div>
     `);
     const netChart = renderBidirChart(hist.map((h)=>h.netRx), hist.map((h)=>h.netTx), "net", 40);
-    setText("net-meta", `${s.network.interfaceName}${s.network.localIp ? ` · ${s.network.localIp}` : ""}`);
-    setHtml("net-body", `
+    slots.setText("net-meta", `${s.network.interfaceName}${s.network.localIp ? ` · ${s.network.localIp}` : ""}`);
+    slots.setHtml("net-body", `
       <div style="display:flex;flex-direction:column;gap:8px">
         <div class="io-heads">
           <div class="io-stat">
@@ -310,8 +264,8 @@ function paint() {
         </div>
       </div>
     `).join("");
-    setText("disk-meta", `读峰 ${fmtRate(diskChart.peakUp)} · 写峰 ${fmtRate(diskChart.peakDown)}`);
-    setHtml("disk-body", `
+    slots.setText("disk-meta", `读峰 ${fmtRate(diskChart.peakUp)} · 写峰 ${fmtRate(diskChart.peakDown)}`);
+    slots.setHtml("disk-body", `
       <div style="display:flex;flex-direction:column;gap:8px">
         <div class="io-heads">
           <div class="io-stat">
@@ -327,7 +281,7 @@ function paint() {
         ${volumesHtml ? `<div class="vol-list">${volumesHtml}</div>` : ""}
       </div>
     `);
-    setHtml("top-list", renderTopList(activeTopTab, s, settings));
+    slots.setHtml("top-list", renderTopList(activeTopTab, s, settings));
 }
 function scheduleRender() {
     if (!visible) {

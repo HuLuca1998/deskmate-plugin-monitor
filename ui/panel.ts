@@ -2,16 +2,20 @@ import { connect } from "/__deskmate/sdk.js";
 import type { PageContext } from "./context.ts";
 import { watchPage } from "./live.ts";
 import {
+  createSlotStore,
   esc,
   fmtBytes,
   fmtRate,
   fmtTemp,
   fmtUptime,
+  gpuExtraGauges,
   type HistoryPoint,
+  memoryBreakdown,
   parseSettings,
   pointFromSnapshot,
   pressureColor,
   renderBidirChart,
+  renderCoreRings,
   renderCpuChart,
   renderMemoryRing,
   renderRing,
@@ -31,7 +35,7 @@ let visible = document.visibilityState !== "hidden";
 let rafId = 0;
 let mounted = false;
 
-const slots = new Map<string, HTMLElement>();
+const slots = createSlotStore(root);
 
 function ensureShell(): void {
   if (mounted) return;
@@ -80,21 +84,7 @@ function ensureShell(): void {
       </section>
     </div>
   `;
-  slots.clear();
-  for (const el of root.querySelectorAll<HTMLElement>("[data-slot]")) {
-    const k = el.dataset.slot;
-    if (k) slots.set(k, el);
-  }
-}
-
-function setHtml(k: string, html: string): void {
-  const el = slots.get(k);
-  if (el) el.innerHTML = html;
-}
-
-function setText(k: string, text: string): void {
-  const el = slots.get(k);
-  if (el && el.textContent !== text) el.textContent = text;
+  slots.collect();
 }
 
 function syncTabs(): void {
@@ -106,7 +96,7 @@ function syncTabs(): void {
 function renderTopOnly(): void {
   if (!snapshot) return;
   syncTabs();
-  setHtml("top-list", renderTopList(activeTopTab, snapshot, settings, 5));
+  slots.setHtml("top-list", renderTopList(activeTopTab, snapshot, settings, 5));
 }
 
 function paint(): void {
@@ -123,13 +113,7 @@ function paint(): void {
 
   const s = snapshot;
   const hist = history.slice(-36);
-  const memUsedPct =
-    s.memory.totalBytes > 0
-      ? Math.round((s.memory.usedBytes / s.memory.totalBytes) * 100)
-      : 0;
-  const appRatio = s.memory.totalBytes > 0 ? s.memory.appBytes / s.memory.totalBytes : 0;
-  const wiredRatio = s.memory.totalBytes > 0 ? s.memory.wiredBytes / s.memory.totalBytes : 0;
-  const compRatio = s.memory.totalBytes > 0 ? s.memory.compressedBytes / s.memory.totalBytes : 0;
+  const { usedPct: memUsedPct, appRatio, wiredRatio, compRatio } = memoryBreakdown(s.memory);
 
   const cpuMeta = [
     s.cpu.freqGhz !== undefined ? `${s.cpu.freqGhz.toFixed(2)} GHz` : "",
@@ -138,22 +122,11 @@ function paint(): void {
   ]
     .filter(Boolean)
     .join(" · ");
-  setText("cpu-meta", cpuMeta);
+  slots.setText("cpu-meta", cpuMeta);
 
-  const coreRings = s.cpu.cores
-    .map((c) =>
-      renderRing({
-        ratio: c.pct / 100,
-        size: 19,
-        stroke: 2.6,
-        color: c.kind === "e" ? "var(--m-sys)" : "var(--m-user)",
-        valueHtml: "",
-        title: `${c.kind === "e" ? "能效核心" : "性能核心"} #${c.id + 1}: ${Math.round(c.pct)}%`,
-      }),
-    )
-    .join("");
+  const coreRings = renderCoreRings(s.cpu.cores, 19, 2.6);
 
-  setHtml(
+  slots.setHtml(
     "cpu-body",
     `
       <div style="display:flex;flex-direction:column;gap:5px">
@@ -175,8 +148,8 @@ function paint(): void {
     `,
   );
 
-  setHtml("top-list", renderTopList(activeTopTab, s, settings, 5));
-  setHtml(
+  slots.setHtml("top-list", renderTopList(activeTopTab, s, settings, 5));
+  slots.setHtml(
     "foot-meta",
     `
       <div class="kv-row"><span class="kv-key">平均负载量</span><span class="kv-val mono">${s.loadAvg.map((n) => n.toFixed(2)).join(" ")}</span></div>
@@ -184,7 +157,7 @@ function paint(): void {
     `,
   );
 
-  setHtml(
+  slots.setHtml(
     "mem-sec",
     `
       <div class="mem-row">
@@ -216,20 +189,13 @@ function paint(): void {
 
   const gpuUsage = s.gpu.usagePct ?? 0;
   const gpuMemPct = s.gpu.memoryPct ?? 0;
-  const thirdGpu =
-    s.gpu.tempC !== undefined
-      ? { ratio: Math.min(1, s.gpu.tempC / 105), val: fmtTemp(s.gpu.tempC, settings.tempUnit), lbl: "温度" }
-      : { ratio: (s.gpu.rendererPct ?? 0) / 100, val: `${Math.round(s.gpu.rendererPct ?? 0)}%`, lbl: "渲染" };
-  const fourthGpu =
-    s.gpu.freqGhz !== undefined
-      ? { ratio: Math.min(1, s.gpu.freqGhz / 1.6), val: s.gpu.freqGhz.toFixed(2), lbl: "GHz" }
-      : { ratio: (s.gpu.tilerPct ?? 0) / 100, val: `${Math.round(s.gpu.tilerPct ?? 0)}%`, lbl: "图块" };
+  const { third: thirdGpu, fourth: fourthGpu } = gpuExtraGauges(s.gpu, settings.tempUnit);
 
-  setText(
+  slots.setText(
     "gpu-meta",
     s.gpu.memoryUsedBytes !== undefined ? fmtBytes(s.gpu.memoryUsedBytes) : "—",
   );
-  setHtml(
+  slots.setHtml(
     "gpu-row",
     `
       ${renderRing({
@@ -273,11 +239,11 @@ function paint(): void {
     "disk",
     34,
   );
-  setText(
+  slots.setText(
     "net-meta",
     `${s.network.interfaceName}${s.network.localIp ? ` · ${s.network.localIp}` : ""}`,
   );
-  setHtml(
+  slots.setHtml(
     "io-body",
     `
       <div style="display:flex;flex-direction:column;gap:5px">

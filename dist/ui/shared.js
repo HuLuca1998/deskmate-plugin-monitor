@@ -1,3 +1,6 @@
+import { formatBytes as fmtBytes, formatRate as fmtRate, formatTemp as fmtTemp, formatUptime as fmtUptime, readMonitorSettings as parseSettings } from "../format.js";
+import { toHistoryPoint as pointFromSnapshot } from "../history.js";
+export { fmtBytes, fmtRate, fmtTemp, fmtUptime, parseSettings, pointFromSnapshot };
 export const TOP_TABS = [
     {
         id: "cpu",
@@ -20,97 +23,70 @@ export const TOP_TABS = [
         label: "能耗"
     }
 ];
-export function parseSettings(raw) {
-    const r = raw ?? {};
-    const winMap = {
-        m1: 60,
-        m3: 180,
-        m10: 600,
-        "60": 60,
-        "180": 180,
-        "600": 600
-    };
-    const top = Number(r.topLimit);
-    return {
-        tempUnit: r.tempUnit === "fahrenheit" ? "fahrenheit" : "celsius",
-        netUnit: r.netUnit === "bits" ? "bits" : "bytes",
-        memoryPrimary: r.memoryPrimary === "used" ? "used" : "pressure",
-        historyWindowSec: winMap[String(r.historyWindow)] ?? 180,
-        topLimit: Number.isInteger(top) && top >= 3 && top <= 8 ? top : 6
-    };
-}
 export function esc(text) {
     return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-}
-export function fmtBytes(bytes, decimals = 1) {
-    if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-    const units = [
-        "B",
-        "KB",
-        "MB",
-        "GB",
-        "TB"
-    ];
-    let v = bytes;
-    let i = 0;
-    while(v >= 1024 && i < units.length - 1){
-        v /= 1024;
-        i += 1;
-    }
-    const d = i === 0 ? 0 : v >= 100 ? 0 : decimals;
-    return `${v.toFixed(d)} ${units[i]}`;
-}
-export function fmtRate(bps, unit = "bytes") {
-    const safe = Number.isFinite(bps) && bps > 0 ? bps : 0;
-    if (unit === "bits") {
-        const bits = safe * 8;
-        const units = [
-            "bps",
-            "Kbps",
-            "Mbps",
-            "Gbps"
-        ];
-        let v = bits;
-        let i = 0;
-        while(v >= 1000 && i < units.length - 1){
-            v /= 1000;
-            i += 1;
-        }
-        const d = i === 0 || v >= 100 ? 0 : v >= 10 ? 0 : 1;
-        return `${v.toFixed(d)} ${units[i]}`;
-    }
-    const units = [
-        "B/s",
-        "KB/s",
-        "MB/s",
-        "GB/s"
-    ];
-    let v = safe;
-    let i = 0;
-    while(v >= 1024 && i < units.length - 1){
-        v /= 1024;
-        i += 1;
-    }
-    const d = i === 0 || v >= 100 ? 0 : v >= 10 ? 0 : 1;
-    return `${v.toFixed(d)} ${units[i]}`;
-}
-export function fmtTemp(c, unit) {
-    if (c === undefined || !Number.isFinite(c)) return "—";
-    return unit === "fahrenheit" ? `${Math.round(c * 1.8 + 32)}°F` : `${Math.round(c)}°`;
-}
-export function fmtUptime(seconds) {
-    const s = Math.max(0, Math.floor(seconds));
-    const d = Math.floor(s / 86400);
-    const h = Math.floor(s % 86400 / 3600);
-    const m = Math.floor(s % 3600 / 60);
-    if (d > 0) return `${d} 天 ${h} 小时`;
-    if (h > 0) return `${h} 小时 ${m} 分钟`;
-    return `${m} 分钟`;
 }
 export function pressureColor(level) {
     if (level === "critical") return "var(--m-danger)";
     if (level === "warn") return "var(--m-warn)";
     return "var(--m-ok)";
+}
+export function createSlotStore(root) {
+    const map = new Map();
+    return {
+        collect () {
+            map.clear();
+            for (const el of root.querySelectorAll("[data-slot]")){
+                const k = el.dataset.slot;
+                if (k) map.set(k, el);
+            }
+        },
+        setHtml (name, html) {
+            const el = map.get(name);
+            if (el) el.innerHTML = html;
+        },
+        setText (name, text) {
+            const el = map.get(name);
+            if (el && el.textContent !== text) el.textContent = text;
+        }
+    };
+}
+export function memoryBreakdown(m) {
+    const total = m.totalBytes;
+    return {
+        usedPct: total > 0 ? Math.round(m.usedBytes / total * 100) : 0,
+        appRatio: total > 0 ? m.appBytes / total : 0,
+        wiredRatio: total > 0 ? m.wiredBytes / total : 0,
+        compRatio: total > 0 ? m.compressedBytes / total : 0
+    };
+}
+export function gpuExtraGauges(gpu, tempUnit) {
+    const third = gpu.tempC !== undefined ? {
+        ratio: Math.min(1, gpu.tempC / 105),
+        val: fmtTemp(gpu.tempC, tempUnit),
+        lbl: "温度",
+        color: "var(--m-warn)"
+    } : {
+        ratio: (gpu.rendererPct ?? 0) / 100,
+        val: `${Math.round(gpu.rendererPct ?? 0)}%`,
+        lbl: "渲染",
+        color: "var(--m-user)"
+    };
+    const fourth = gpu.freqGhz !== undefined ? {
+        ratio: Math.min(1, gpu.freqGhz / 1.6),
+        val: gpu.freqGhz.toFixed(2),
+        lbl: "GHz",
+        color: "var(--m-ok)"
+    } : {
+        ratio: (gpu.tilerPct ?? 0) / 100,
+        val: `${Math.round(gpu.tilerPct ?? 0)}%`,
+        lbl: "图块",
+        color: "var(--m-sys)"
+    };
+    return {
+        third,
+        fourth
+    };
 }
 export function renderRing(opts) {
     const r = (opts.size - opts.stroke) / 2;
@@ -130,6 +106,16 @@ export function renderRing(opts) {
       </div>
     </div>
   `;
+}
+export function renderCoreRings(cores, size, stroke) {
+    return cores.map((c)=>renderRing({
+            ratio: c.pct / 100,
+            size,
+            stroke,
+            color: c.kind === "e" ? "var(--m-sys)" : "var(--m-user)",
+            valueHtml: "",
+            title: `${c.kind === "e" ? "能效核心" : "性能核心"} #${c.id + 1}: ${Math.round(c.pct)}%`
+        })).join("");
 }
 export function renderMemoryRing(opts) {
     const r = (opts.size - opts.stroke) / 2;
@@ -180,9 +166,7 @@ export function renderCpuChart(history, slots = 48) {
         const userH = Math.max(0, Math.min(100, h.cpuUser));
         const sysH = Math.max(0, Math.min(100 - userH, h.cpuSys));
         const total = Math.max(1.5, userH + sysH);
-        const sysRatio = sysH / 100;
-        const userRatio = userH / 100;
-        cols.push(`<div class="stacked-col" title="总 ${Math.round(total)}% · 用户 ${Math.round(userH)}% · 系统 ${Math.round(sysH)}%">` + `<span class="stacked-seg sys" style="height:${sysRatio * 100}%"></span>` + `<span class="stacked-seg user" style="height:${userRatio * 100}%"></span>` + `</div>`);
+        cols.push(`<div class="stacked-col" title="总 ${Math.round(total)}% · 用户 ${Math.round(userH)}% · 系统 ${Math.round(sysH)}%">` + `<span class="stacked-seg sys" style="height:${sysH}%"></span>` + `<span class="stacked-seg user" style="height:${userH}%"></span>` + `</div>`);
     }
     return `<div class="stacked-chart">${cols.join("")}</div>`;
 }
@@ -251,19 +235,4 @@ export function renderTopList(tab, snap, settings, limit = settings.topLimit) {
         </div>
       `;
     }).join("");
-}
-export function pointFromSnapshot(s) {
-    const memUsed = s.memory.totalBytes > 0 ? Math.round(s.memory.usedBytes / s.memory.totalBytes * 1000) / 10 : 0;
-    return {
-        t: s.timestampMs,
-        cpuUser: s.cpu.userPct,
-        cpuSys: s.cpu.systemPct,
-        memPress: s.memory.pressurePct,
-        memUsed,
-        gpu: s.gpu.usagePct ?? 0,
-        diskR: s.disk.readBps,
-        diskW: s.disk.writeBps,
-        netRx: s.network.rxBps,
-        netTx: s.network.txBps
-    };
 }

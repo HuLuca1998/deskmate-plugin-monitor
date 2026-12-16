@@ -2,6 +2,7 @@ import { connect } from "/__deskmate/sdk.js";
 import type { PageContext } from "./context.ts";
 import { watchPage } from "./live.ts";
 import {
+  createSlotStore,
   esc,
   fmtRate,
   fmtTemp,
@@ -20,7 +21,7 @@ let visible = document.visibilityState !== "hidden";
 let rafId = 0;
 let mounted = false;
 
-const slots = new Map<string, HTMLElement>();
+const slots = createSlotStore(root);
 
 function ensureShell(): void {
   if (mounted) return;
@@ -38,16 +39,7 @@ function ensureShell(): void {
       <span data-slot="up"></span>
     </div>
   `;
-  slots.clear();
-  for (const el of root.querySelectorAll<HTMLElement>("[data-slot]")) {
-    const k = el.dataset.slot;
-    if (k) slots.set(k, el);
-  }
-}
-
-function setText(k: string, text: string): void {
-  const el = slots.get(k);
-  if (el && el.textContent !== text) el.textContent = text;
+  slots.collect();
 }
 
 function paint(): void {
@@ -69,9 +61,9 @@ function paint(): void {
       : 0;
   const pressPct = Math.round(s.memory.pressurePct);
 
-  const ringsEl = slots.get("rings");
-  if (ringsEl) {
-    ringsEl.innerHTML = `
+  slots.setHtml(
+    "rings",
+    `
       ${renderRing({
         ratio: cpuPct / 100,
         size: 60,
@@ -104,14 +96,14 @@ function paint(): void {
         valueHtml: `<span style="font-size:13px">${memUsedPct}%</span>`,
         labelHtml: `<span style="font-size:9px">内存</span>`,
       })}
-    `;
-  }
-  setText("rx", fmtRate(s.network.rxBps, settings.netUnit));
-  setText("tx", fmtRate(s.network.txBps, settings.netUnit));
-  setText("dr", fmtRate(s.disk.readBps));
-  setText("dw", fmtRate(s.disk.writeBps));
-  setText("chip", s.chip);
-  setText("up", `开机 ${fmtUptime(s.uptimeSeconds)}`);
+    `,
+  );
+  slots.setText("rx", fmtRate(s.network.rxBps, settings.netUnit));
+  slots.setText("tx", fmtRate(s.network.txBps, settings.netUnit));
+  slots.setText("dr", fmtRate(s.disk.readBps));
+  slots.setText("dw", fmtRate(s.disk.writeBps));
+  slots.setText("chip", s.chip);
+  slots.setText("up", `开机 ${fmtUptime(s.uptimeSeconds)}`);
 }
 
 function scheduleRender(): void {

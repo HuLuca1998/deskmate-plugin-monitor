@@ -1,5 +1,15 @@
 import path from "node:path";
-const clampPct = (n)=>Math.round(Math.min(100, Math.max(0, n)) * 10) / 10;
+const round1 = (n)=>Math.round(n * 10) / 10;
+const clampPct = (n)=>round1(Math.min(100, Math.max(0, n)));
+function rankTop(items, limit, pick, minValue = 0, format = (v)=>v) {
+    return [
+        ...items
+    ].filter((p)=>pick(p) > minValue).sort((a, b)=>pick(b) - pick(a)).slice(0, limit).map((p)=>({
+            pid: p.pid,
+            name: p.name,
+            value: format(pick(p))
+        }));
+}
 export function computeCpuMetrics(prev, next, eCoreCount, pCoreCount) {
     const totalCores = next.length;
     const effCount = eCoreCount > 0 && eCoreCount + pCoreCount === totalCores ? eCoreCount : 0;
@@ -221,10 +231,10 @@ export function parseBatteryMetrics(pmsetText, ioregText) {
     const design = ioregNum("DesignCapacity");
     const healthPct = rawMax && design && design > 0 ? clampPct(Math.min(100, rawMax / design * 100)) : undefined;
     const rawTemp = ioregNum("Temperature");
-    const tempC = rawTemp !== undefined && rawTemp > 1000 ? Math.round((rawTemp / 100 - 273.15) * 10) / 10 : undefined;
+    const tempC = rawTemp !== undefined && rawTemp > 1000 ? round1(rawTemp / 100 - 273.15) : undefined;
     const voltage = ioregNum("Voltage");
     const amperage = ioregNum("InstantAmperage");
-    const powerW = voltage !== undefined && amperage !== undefined ? Math.round(Math.abs(voltage * amperage) / 1_000_000 * 10) / 10 : undefined;
+    const powerW = voltage !== undefined && amperage !== undefined ? round1(Math.abs(voltage * amperage) / 1_000_000) : undefined;
     return {
         present: true,
         percent,
@@ -272,23 +282,9 @@ export function parsePsTop(text, limit = 8, coreCount = 1) {
             name
         });
     }
-    const cpu = [
-        ...items
-    ].filter((p)=>p.cpu > 0.05).sort((a, b)=>b.cpu - a.cpu).slice(0, limit).map((p)=>({
-            pid: p.pid,
-            name: p.name,
-            value: Math.round(p.cpu * 10) / 10
-        }));
-    const memory = [
-        ...items
-    ].filter((p)=>p.memBytes > 0).sort((a, b)=>b.memBytes - a.memBytes).slice(0, limit).map((p)=>({
-            pid: p.pid,
-            name: p.name,
-            value: p.memBytes
-        }));
     return {
-        cpu,
-        memory
+        cpu: rankTop(items, limit, (p)=>p.cpu, 0.05, round1),
+        memory: rankTop(items, limit, (p)=>p.memBytes)
     };
 }
 export function parseNettop(text, prev, elapsedSec, limit = 8) {
@@ -349,23 +345,9 @@ export function parseTopPowerAndDisk(text, limit = 8) {
             pageins: Number(m[4]) || 0
         });
     }
-    const power = [
-        ...rows
-    ].filter((r)=>r.power > 0).sort((a, b)=>b.power - a.power).slice(0, limit).map((r)=>({
-            pid: r.pid,
-            name: r.name,
-            value: Math.round(r.power * 10) / 10
-        }));
-    const disk = [
-        ...rows
-    ].filter((r)=>r.pageins > 0).sort((a, b)=>b.pageins - a.pageins).slice(0, limit).map((r)=>({
-            pid: r.pid,
-            name: r.name,
-            value: r.pageins
-        }));
     return {
-        power,
-        disk
+        power: rankTop(rows, limit, (r)=>r.power, 0, round1),
+        disk: rankTop(rows, limit, (r)=>r.pageins)
     };
 }
 export function parseMacmonLine(line) {
@@ -381,32 +363,17 @@ export function parseMacmonLine(line) {
     const fin = (v)=>typeof v === "number" && Number.isFinite(v) ? v : undefined;
     const pFreqMhz = Array.isArray(r.pcpu_usage) ? fin(r.pcpu_usage[0]) : undefined;
     const gFreqMhz = Array.isArray(r.gpu_usage) ? fin(r.gpu_usage[0]) : undefined;
-    const cpuTempC = fin(temp.cpu_temp_avg);
-    const gpuTempC = fin(temp.gpu_temp_avg);
-    const cpuPowerW = fin(r.cpu_power);
-    const gpuPowerW = fin(r.gpu_power);
-    const totalPowerW = fin(r.all_power);
-    return {
-        ...cpuTempC !== undefined ? {
-            cpuTempC: Math.round(cpuTempC * 10) / 10
-        } : {},
-        ...gpuTempC !== undefined ? {
-            gpuTempC: Math.round(gpuTempC * 10) / 10
-        } : {},
-        ...pFreqMhz !== undefined ? {
-            cpuFreqGhz: Math.round(pFreqMhz / 1000 * 100) / 100
-        } : {},
-        ...gFreqMhz !== undefined ? {
-            gpuFreqGhz: Math.round(gFreqMhz / 1000 * 100) / 100
-        } : {},
-        ...cpuPowerW !== undefined ? {
-            cpuPowerW: Math.round(cpuPowerW * 10) / 10
-        } : {},
-        ...gpuPowerW !== undefined ? {
-            gpuPowerW: Math.round(gpuPowerW * 10) / 10
-        } : {},
-        ...totalPowerW !== undefined ? {
-            totalPowerW: Math.round(totalPowerW * 10) / 10
-        } : {}
+    const sample = {};
+    const set = (key, rawVal, map = round1)=>{
+        if (rawVal !== undefined) sample[key] = map(rawVal);
     };
+    const roundGhz = (mhz)=>Math.round(mhz / 1000 * 100) / 100;
+    set("cpuTempC", fin(temp.cpu_temp_avg));
+    set("gpuTempC", fin(temp.gpu_temp_avg));
+    set("cpuFreqGhz", pFreqMhz, roundGhz);
+    set("gpuFreqGhz", gFreqMhz, roundGhz);
+    set("cpuPowerW", fin(r.cpu_power));
+    set("gpuPowerW", fin(r.gpu_power));
+    set("totalPowerW", fin(r.all_power));
+    return sample;
 }
