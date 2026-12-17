@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createHistoryAssembler, isSharedHistory } from "../ui/history.ts";
-import { watchPage } from "../ui/live.ts";
+import { mergeHistory, readHistory } from "../ui/history.ts";
+import { PAGE_PERIOD_MS, watchPage } from "../ui/live.ts";
 import type { Snapshot } from "../ui/shared.ts";
 
 const point = { t: 1, cpuUser: 2, cpuSys: 3, memPress: 4, memUsed: 5,
   gpu: 6, diskR: 7, diskW: 8, netRx: 9, netTx: 10 };
-const chunk = (seq = 1, index = 0, total = 1, points = [point]) => ({ seq, index, total, points });
 const snap: Snapshot = {
   timestampMs: 1, uptimeSeconds: 100, chip: "Apple M4", loadAvg: [1, 1, 1],
   cpu: { totalPct: 20, userPct: 15, systemPct: 5, idlePct: 80, eCorePct: 0,
@@ -20,27 +19,24 @@ const snap: Snapshot = {
   battery: { present: false, percent: 100, charging: false, pluggedIn: true },
   top: { cpu: [], memory: [], network: [], disk: [], power: [] },
 };
+const at = (timestampMs: number): Snapshot => ({ ...snap, timestampMs });
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 function fixture(initiallyVisible = true) {
   let visible = initiallyVisible;
   let visibility: ((next: boolean) => void) | undefined;
-  let resolve: ((raw: unknown) => void) | undefined;
+  const pending: Array<{ method: string; resolve: (raw: unknown) => void }> = [];
   const listeners = new Map<string, (raw: unknown) => void>();
   const calls: string[] = [];
   const ctx: Parameters<typeof watchPage>[0] = {
-    cache: { read: async () => { calls.push("cache"); return [point]; } },
     call<T>(method: string) {
-      assert.equal(method, "system.snapshot");
-      calls.push("call");
-      return new Promise<T>((done) => { resolve = (raw) => done(raw as T); });
+      calls.push(method);
+      return new Promise<T>((done) => { pending.push({ method, resolve: (raw) => done(raw as T) }); });
     },
     onMessage(topic, fn) {
-      calls.push(topic);
       listeners.set(topic, fn);
       return () => { calls.push(`off:${topic}`); listeners.delete(topic); };
     },
-    broadcast: async (topic) => { calls.push(topic); },
     ui: {
       visible: () => visible,
       frame: () => undefined,
@@ -51,135 +47,95 @@ function fixture(initiallyVisible = true) {
   return {
     ctx, calls,
     setVisible(next: boolean) { visible = next; visibility?.(next); },
-    emit: (raw: unknown = snap) => listeners.get("system.snapshot")?.(raw),
-    history: (raw: unknown) => listeners.get("history")?.(raw),
-    pending: () => resolve!,
+    push: (raw: unknown) => listeners.get("system.snapshot")?.(raw),
+    /** 回最早一个还没答的某种调用 */
+    answer(method: string, raw: unknown) {
+      const i = pending.findIndex((p) => p.method === method);
+      assert.ok(i >= 0, `没有在等的 ${method}`);
+      pending.splice(i, 1)[0]!.resolve(raw);
+    },
   };
 }
 
-test("共享历史验证：分段形状与历史点校验", () => {
-  assert.equal(isSharedHistory(chunk(1, 0, 1, [])), true);
-  assert.equal(isSharedHistory(chunk()), true);
-  for (const raw of [null, {}, "history", [], [point],
-    { ...chunk(), seq: 0 }, { ...chunk(), seq: 1.5 }, { ...chunk(), seq: Infinity },
-    { ...chunk(), index: -1 }, { ...chunk(), index: 1 }, { ...chunk(), index: 0.5 },
-    { ...chunk(), total: 0 }, { ...chunk(), total: 5 }, { ...chunk(), total: 1.5 },
-    { ...chunk(), points: null }, { ...chunk(), points: [null] },
-    { ...chunk(), points: [point, {}] }, { ...chunk(), points: Array(101).fill(point) }]) {
-    assert.equal(isSharedHistory(raw), false);
+test("历史：只收按时间排好的合法点；合并时接上页面之后收到的、不重复", () => {
+  assert.deepEqual(readHistory([point, { ...point, t: 2 }]), [point, { ...point, t: 2 }]);
+  for (const raw of [null, {}, [null], [{ ...point, cpuUser: -1 }], [{ ...point, gpu: "1" }],
+    [{ ...point, t: 2 }, point], Array(401).fill(point)]) {
+    assert.equal(readHistory(raw), undefined);
   }
-  for (const key of Object.keys(point)) {
-    for (const value of [undefined, "1", NaN, Infinity, -1]) {
-      assert.equal(isSharedHistory({ ...chunk(), points: [{ ...point, [key]: value }] }), false);
-    }
-  }
+  const base = [point, { ...point, t: 5 }];
+  const local = [{ ...point, t: 4 }, { ...point, t: 5 }, { ...point, t: 6 }];
+  assert.deepEqual(mergeHistory(base, local).map((p) => p.t), [1, 5, 6]);
+  assert.deepEqual(mergeHistory([], local).map((p) => p.t), [4, 5, 6]);
+  assert.equal(mergeHistory(Array(400).fill(point), [{ ...point, t: 9 }]).length, 400);
 });
 
-test("分段拼装：乱序丢段不交、齐了交一次、新 seq 覆盖旧残段", () => {
-  const assemble = createHistoryAssembler();
-  const second = { ...point, t: 2 };
-  assert.equal(assemble(chunk(1, 1, 3)), undefined); // 第 0 段之前的段不缓存
-  assert.equal(assemble(chunk(1, 0, 3)), undefined);
-  assert.equal(assemble(chunk(1, 2, 3, [second])), undefined);
-  assert.equal(assemble(chunk(1, 2, 3, [second])), undefined); // 重复不算齐
-  assert.equal(assemble(chunk(1, 1, 2)), undefined); // total 不一致
-  assert.deepEqual(assemble(chunk(1, 1, 3)), [point, point, second]);
-  assert.equal(assemble(chunk(1, 0, 3)), undefined); // 完成后重复也不再交
-  assert.equal(assemble(chunk(1, 1, 3)), undefined);
-  assert.equal(assemble(chunk(2, 0, 2)), undefined);
-  assert.equal(assemble(chunk(3, 0, 2, [second])), undefined);
-  assert.equal(assemble(chunk(2, 1, 2)), undefined);
-  assert.equal(assemble(chunk(2, 0, 2)), undefined); // 旧 seq 不能抢回缓冲
-  assert.deepEqual(assemble(chunk(3, 1, 2)), [second, point]);
-  assert.deepEqual(assemble(chunk(4, 0, 1, [])), []);
-});
-
-test("历史超时：三秒未拼齐回退缓存，完成或退出取消回退", async (t) => {
+test("页面看得见时自己定时要快照；推来的也算、重新计时；藏起来就停", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const f = fixture();
-  const histories: unknown[] = [];
-  const stop = watchPage(f.ctx, () => {}, () => {}, (h) => histories.push(h));
-  f.history(chunk(1, 0, 2));
-  t.mock.timers.tick(2999);
-  await tick();
-  assert.deepEqual(histories, []);
-  assert.equal(f.calls.includes("cache"), false);
-  t.mock.timers.tick(1);
-  await tick();
-  assert.deepEqual(histories, [[point]]);
-  assert.equal(f.calls.filter((v) => v === "cache").length, 1);
-  f.setVisible(false);
-  f.setVisible(true);
-  f.history(chunk(2, 0, 2));
-  f.history(chunk(2, 1, 2));
-  assert.deepEqual(histories.at(-1), [point, point]);
-  t.mock.timers.tick(3000);
-  await tick();
-  assert.equal(f.calls.filter((v) => v === "cache").length, 1);
-  f.setVisible(false);
-  f.setVisible(true);
-  stop();
-  t.mock.timers.tick(3000);
-  await tick();
-  assert.equal(f.calls.filter((v) => v === "cache").length, 1);
-});
-
-test("页面生命周期：2.0 可见时接快照，隐藏和退出后停止", async () => {
-  const f = fixture();
-  const frames: Snapshot[] = [];
+  const frames: number[] = [];
   const histories: unknown[] = [];
   const visibility: boolean[] = [];
-  const stop = watchPage(f.ctx, (s) => frames.push(s), (v) => visibility.push(v),
+  const stop = watchPage(f.ctx, (s) => frames.push(s.timestampMs), (v) => visibility.push(v),
     (h) => histories.push(h));
   assert.deepEqual(visibility, [true]);
-  assert.deepEqual(f.calls, ["history", "history.request", "system.snapshot", "call"]);
-  f.history(chunk());
-  f.history({ ...chunk(), points: [{}] });
+  assert.deepEqual(f.calls, ["history", "sample"]);
+  f.answer("history", [point]);
+  f.answer("sample", at(10));
+  await tick();
   assert.deepEqual(histories, [[point]]);
-  f.history(chunk(2, 0, 1, []));
-  assert.deepEqual(histories.at(-1), []);
+  assert.deepEqual(frames, [10]);
 
-  const stale = f.pending();
+  t.mock.timers.tick(PAGE_PERIOD_MS - 1);
+  assert.equal(f.calls.filter((c) => c === "sample").length, 1);
+  f.push(at(20));
+  t.mock.timers.tick(PAGE_PERIOD_MS - 1);
+  assert.equal(f.calls.filter((c) => c === "sample").length, 1, "推来的一份重新计时");
+  t.mock.timers.tick(1);
+  assert.equal(f.calls.filter((c) => c === "sample").length, 2);
+  f.push(at(15));
+  f.push(at(20));
+  f.push({ timestampMs: 30 });
+  assert.deepEqual(frames, [10, 20], "旧的、重复的、坏的都不要");
+
   f.setVisible(false);
-  assert.equal(f.calls.at(-1), "off:system.snapshot");
-  f.emit();
-  f.setVisible(true);
-  f.setVisible(true);
-  assert.deepEqual(visibility, [true, false, true]);
-  assert.equal(f.calls.filter((v) => v === "call").length, 2);
-  assert.equal(f.calls.filter((v) => v === "history.request").length, 2);
-  stale(snap);
+  f.answer("sample", at(40));
+  f.push(at(41));
   await tick();
-  assert.deepEqual(frames, []);
-  f.pending()(snap);
+  t.mock.timers.tick(PAGE_PERIOD_MS * 5);
+  assert.deepEqual(frames, [10, 20]);
+  assert.equal(f.calls.filter((c) => c === "sample").length, 2, "藏着不调");
+
+  f.setVisible(true);
+  assert.deepEqual(f.calls.slice(-2), ["history", "sample"], "重新露出来先要历史");
+  f.answer("sample", at(50));
   await tick();
-  assert.deepEqual(frames, [snap]);
+  assert.deepEqual(frames, [10, 20, 50]);
 
   stop();
-  f.setVisible(false);
-  f.emit();
-  assert.deepEqual(frames, [snap]);
-  assert.equal(f.calls.filter((v) => v === "off:system.snapshot").length, 2);
-  assert.ok(f.calls.includes("off:history"));
-
-  const hidden = fixture(false);
-  const end = watchPage(hidden.ctx, () => {}, () => {});
-  assert.deepEqual(hidden.calls, []);
-  hidden.setVisible(true);
-  assert.deepEqual(hidden.calls, ["system.snapshot", "call"]);
-  end();
+  f.push(at(60));
+  t.mock.timers.tick(PAGE_PERIOD_MS * 5);
+  assert.deepEqual(frames, [10, 20, 50]);
+  assert.equal(f.calls.filter((c) => c === "sample").length, 3);
+  assert.ok(f.calls.includes("off:system.snapshot"));
 });
 
-test("页面快照校验且推送先到时忽略补帧", async () => {
+test("命令出错、迟迟不答也接着按时要", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const f = fixture();
-  const frames: Snapshot[] = [];
-  const stop = watchPage(f.ctx, (s) => frames.push(s), () => {});
-  f.emit({ timestampMs: 3 });
-  assert.deepEqual(frames, []);
-  const pushed = { ...snap, timestampMs: 2 };
-  f.emit(pushed);
-  f.pending()(snap);
-  await tick();
-  assert.deepEqual(frames, [pushed]);
+  const stop = watchPage(f.ctx, () => {}, () => {});
+  assert.deepEqual(f.calls, ["sample"], "没要历史的页面不调 history");
+  t.mock.timers.tick(PAGE_PERIOD_MS);
+  t.mock.timers.tick(PAGE_PERIOD_MS);
+  assert.equal(f.calls.filter((c) => c === "sample").length, 3);
+  stop();
+});
+
+test("一开始藏着的页面不调；露出来才开始", () => {
+  const f = fixture(false);
+  const stop = watchPage(f.ctx, () => {}, () => {}, () => {});
+  assert.deepEqual(f.calls, []);
+  f.setVisible(true);
+  assert.deepEqual(f.calls, ["history", "sample"]);
   stop();
 });

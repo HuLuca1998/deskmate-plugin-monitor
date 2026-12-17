@@ -1,13 +1,18 @@
 import { readSystemSnapshot } from "../src/system/snapshot.ts";
 import type { PageContext } from "./context.ts";
-import { createHistoryAssembler } from "./history.ts";
+import { readHistory } from "./history.ts";
 import type { HistoryPoint, Snapshot } from "./shared.ts";
 
-/** 页面只在可见时订阅；代次隔离隐藏前尚未返回的补帧。 */
+/** 看得见时多久要一份新快照；组件触发器推来的也算，收到任何一份都重新计时 */
+export const PAGE_PERIOD_MS = 1500;
+
+/**
+ * 页面的实时数据（插件接口 3.0）：插件没有常驻进程，看得见时页面自己定时 ctx.call("sample")，
+ * 组件露着时命令推来的 system.snapshot 也收；看不见就停。快照按时间戳只往前走，旧的、重复的不要。
+ * 重新露出来时向命令要一次整段历史（藏着那段时间页面自己没收点）。
+ */
 export function watchPage(
-  ctx: Pick<PageContext, "call" | "onMessage" | "broadcast" | "ui"> & {
-    cache: Pick<PageContext["cache"], "read">;
-  },
+  ctx: Pick<PageContext, "call" | "onMessage" | "ui">,
   receive: (snapshot: Snapshot) => void,
   visibility: (visible: boolean) => void,
   receiveHistory?: (history: HistoryPoint[]) => void,
@@ -15,73 +20,60 @@ export function watchPage(
   let visible: boolean | undefined;
   let generation = 0;
   let stopped = false;
-  let unsubscribe: (() => void) | undefined;
-  let historyTimer: ReturnType<typeof setTimeout> | undefined;
-  let historyEpoch = 0;
-  const assemble = createHistoryAssembler();
-  const readCachedHistory = async (epoch: number) => {
-    const raw = await ctx.cache.read("history").catch(() => null);
-    if (!stopped && epoch === historyEpoch && Array.isArray(raw)) {
-      receiveHistory!(raw.filter((p): p is HistoryPoint => typeof p === "object" && p !== null));
-    }
+  let lastTs = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const live = (gen: number) => !stopped && visible === true && gen === generation;
+  const schedule = () => {
+    clearTimeout(timer);
+    timer = undefined;
+    if (!live(generation)) return;
+    const gen = generation;
+    timer = setTimeout(() => poll(gen), PAGE_PERIOD_MS);
   };
-  const offHistory = receiveHistory ? ctx.onMessage("history", (raw) => {
-    if (stopped) return;
-    const history = assemble(raw);
-    if (history === undefined) return;
-    clearTimeout(historyTimer);
-    ++historyEpoch;
-    receiveHistory!(history);
-  }) : undefined;
-  const requestHistory = () => {
+  const accept = (raw: unknown, gen: number) => {
+    if (!live(gen)) return;
+    const snapshot = readSystemSnapshot(raw);
+    if (!snapshot || snapshot.timestampMs <= lastTs) return;
+    lastTs = snapshot.timestampMs;
+    receive(snapshot);
+    schedule();
+  };
+  function poll(gen: number) {
+    if (!live(gen)) return;
+    // 先排下一次：命令出错、慢了也接着要
+    schedule();
+    void ctx.call("sample").then((raw) => accept(raw, gen)).catch(() => {});
+  }
+  const loadHistory = (gen: number) => {
     if (!receiveHistory) return;
-    clearTimeout(historyTimer);
-    const epoch = ++historyEpoch;
-    historyTimer = setTimeout(() => { void readCachedHistory(epoch); }, 3000);
-    void ctx.broadcast("history.request", null).catch(() => {});
-  };
-  // 必须先订消息再请求，即使页面启动时隐藏也恢复历史。
-  requestHistory();
-  const startSnapshots = () => {
-    const current = generation;
-    let pushed = false;
-    const accept = (raw: unknown) => {
-      if (stopped || !visible || current !== generation) return false;
-      const snapshot = readSystemSnapshot(raw);
-      if (!snapshot) return false;
-      receive(snapshot);
-      return true;
-    };
-    unsubscribe = ctx.onMessage("system.snapshot", (raw) => {
-      if (accept(raw)) pushed = true;
-    });
-    void ctx.call("system.snapshot").then((raw) => {
-      if (!pushed) accept(raw);
+    void ctx.call("history").then((raw) => {
+      if (!live(gen)) return;
+      const history = readHistory(raw);
+      if (history) receiveHistory(history);
     }).catch(() => {});
   };
 
+  const offSnapshot = ctx.onMessage("system.snapshot", (raw) => accept(raw, generation));
   const setVisible = (next: boolean) => {
     if (stopped || visible === next) return;
-    const resuming = visible === false;
     visible = next;
-    ++generation;
-    unsubscribe?.();
-    unsubscribe = undefined;
+    const gen = ++generation;
+    clearTimeout(timer);
+    timer = undefined;
     visibility(next);
     if (!next) return;
-    if (resuming) requestHistory();
-    startSnapshots();
+    loadHistory(gen);
+    poll(gen);
   };
   const offVisibility = ctx.ui.onVisibility(setVisible);
   setVisible(ctx.ui.visible());
 
   return () => {
     stopped = true;
-    clearTimeout(historyTimer);
-    ++historyEpoch;
     ++generation;
-    unsubscribe?.();
-    offHistory?.();
+    clearTimeout(timer);
+    offSnapshot();
     offVisibility();
   };
 }

@@ -10,30 +10,18 @@ const FIELDS = [
     "netRx",
     "netTx"
 ];
-export function isSharedHistory(raw) {
-    if (typeof raw !== "object" || raw === null) return false;
-    const r = raw;
-    return Number.isSafeInteger(r.seq) && r.seq > 0 && Number.isInteger(r.total) && r.total >= 1 && r.total <= 4 && Number.isInteger(r.index) && r.index >= 0 && r.index < r.total && Array.isArray(r.points) && r.points.length <= 100 && r.points.every((point)=>typeof point === "object" && point !== null && FIELDS.every((key)=>typeof point[key] === "number" && Number.isFinite(point[key]) && point[key] >= 0));
+export const PAGE_HISTORY_CAP = 400;
+export function readHistory(raw) {
+    if (!Array.isArray(raw) || raw.length > PAGE_HISTORY_CAP) return undefined;
+    const ok = raw.every((point)=>typeof point === "object" && point !== null && FIELDS.every((key)=>typeof point[key] === "number" && Number.isFinite(point[key]) && point[key] >= 0));
+    if (!ok) return undefined;
+    const list = raw;
+    return list.every((p, i)=>i === 0 || p.t >= list[i - 1].t) ? list : undefined;
 }
-export function createHistoryAssembler() {
-    let seq = 0;
-    let total = 0;
-    let complete = false;
-    let chunks = new Map();
-    return (raw)=>{
-        if (!isSharedHistory(raw)) return undefined;
-        if (raw.index === 0 && raw.seq > seq) {
-            seq = raw.seq;
-            total = raw.total;
-            complete = false;
-            chunks = new Map();
-        }
-        if (raw.seq !== seq || raw.total !== total || complete) return undefined;
-        chunks.set(raw.index, raw.points);
-        if (chunks.size !== total) return undefined;
-        complete = true;
-        return Array.from({
-            length: total
-        }, (_, index)=>chunks.get(index)).flat();
-    };
+export function mergeHistory(base, local, cap = PAGE_HISTORY_CAP) {
+    const last = base.at(-1)?.t ?? -Infinity;
+    return [
+        ...base,
+        ...local.filter((p)=>p.t > last)
+    ].slice(-cap);
 }

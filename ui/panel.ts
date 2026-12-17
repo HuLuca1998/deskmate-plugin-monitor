@@ -1,5 +1,6 @@
 import { connect } from "/__deskmate/sdk.js";
 import type { PageContext } from "./context.ts";
+import { mergeHistory } from "./history.ts";
 import { watchPage } from "./live.ts";
 import {
   createSlotStore,
@@ -301,7 +302,7 @@ async function boot(): Promise<void> {
     }
     if (next) scheduleRender();
   }, (next) => {
-    history = next;
+    history = mergeHistory(next, history);
     scheduleRender();
   });
   window.addEventListener("pagehide", stop, { once: true });

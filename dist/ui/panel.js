@@ -1,4 +1,5 @@
 import { connect } from "/__deskmate/sdk.js";
+import { mergeHistory } from "./history.js";
 import { watchPage } from "./live.js";
 import { createSlotStore, esc, fmtBytes, fmtRate, fmtTemp, fmtUptime, gpuExtraGauges, memoryBreakdown, parseSettings, pointFromSnapshot, pressureColor, renderBidirChart, renderCoreRings, renderCpuChart, renderMemoryRing, renderRing, renderTopList, TOP_TABS } from "./shared.js";
 const root = document.getElementById("app");
@@ -223,7 +224,7 @@ async function boot() {
         }
         if (next) scheduleRender();
     }, (next)=>{
-        history = next;
+        history = mergeHistory(next, history);
         scheduleRender();
     });
     window.addEventListener("pagehide", stop, {
